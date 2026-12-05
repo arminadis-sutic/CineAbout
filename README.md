@@ -63,7 +63,7 @@ Provjereni su odjava i prijava, učitavanje početnog ekrana,
 Discover praznog stanja, Watchlist, Profile i Forum.
 Sama swipe radnja u Discoveru nije testirana.
 
-Predajni release APK izgrađen je iz commita `9803bba` i koristi
+Prvi predajni release APK (`v1.0.1`) izgrađen je iz commita `9803bba` i koristi
 zadanu API adresu `http://10.0.2.2:5218` za Android emulator (AVD).
 LAN build korišten u telefonskom testiranju izrađen je ranije,
 prije završnog čišćenja izvornog koda.
@@ -79,6 +79,26 @@ ne predstavlja provjeru tačnog predajnog APK-a u emulatoru.
 Za korištenje na fizičkom telefonu potrebno je napraviti zaseban
 build s `API_BASE_URL` postavljenim na LAN adresu računara,
 prema uputama u nastavku.
+
+### Dorade poslije prve predaje
+
+Poslije prve predaje urađeno je 24 dorade po komentarima asistenta i ispravke poslije ručnog testiranja (audit log bez polja lozinke,
+uloge i posljednji administrator, privatnost profila i lista, mjerenje vremena u kvizu na serveru, izvještaj popularnosti sadržaja,
+podsjetnici za serije i epizode, greške ispod polja formi i drugo). Ovaj repozitorij sadrži završno stanje koda tog rada
+(iz commita `96987a3` radnog repozitorija); historija radnog repozitorija nije uključena.
+
+- **Migracije:** tri nove (`MovieCreatedAt`, `QuizQuestionTiming`, `ReminderMediaType`); primjenjuju se same pri pokretanju API-ja.
+  Seeder jednom briše polja lozinke iz postojećih zapisa audit loga (korak `AuditPasswordFields-v1`, ne može se poništiti).
+- **Poruke servera:** poruke koje server šalje u tokovima registracije, uređivanja profila i formi su na engleskom, kao i aplikacije;
+  dio ostalih poruka servera i dalje je na bosanskom.
+- **Testovi:** serverski testni projekat (`CineAboutApp.Tests`) nije dio ovog repozitorija; Flutter testovi (`test/` u obje aplikacije) jesu.
+  U radnom repozitoriju na commitu `96987a3` prolaze 89 serverskih, 52 mobilna i 11 desktop testova te `flutter analyze` u obje aplikacije.
+- **Release buildovi** su napravljeni iz commita `96987a3` sa zadanim adresama (bez `--dart-define`):
+  APK `http://10.0.2.2:5218` (emulator), SHA-256 `ba2458838421d3298fe616d52a9d5bb18f9793957260fe35fe926ffb56d89557`;
+  Windows `http://localhost:5218`, `cineabout_desktop.exe` SHA-256 `174d714d91ecb16a92fbc1f50de9e32ba1c3d9f919785d51cd2b4923818ae7dc`.
+  Adresa se ugrađuje pri gradnji (`API_BASE_URL`); aplikacije je u radu ne čitaju iz okruženja.
+- **Nije provjereno:** stvarni TMDB i stvarna push obavijest (Firebase); ručno testiranje na telefonu i desktopu nije u cijelosti
+  ponovljeno poslije posljednjih ispravki; novi APK nije pokrenut u emulatoru.
 
 ## Pokretanje backenda
 
@@ -213,6 +233,7 @@ operacije zahtijevalo bi da push / SignalR poruke čekaju commit (post-commit ho
 U `.env` postavi `TMDB_ACCESS_TOKEN` na TMDB *API Read Access Token* (https://www.themoviedb.org/settings/api).
 Bez njega `GET /api/Reminder/upcoming` odgovara jasnom porukom "not configured", a sve ostalo nastavlja raditi.
 Pozadinski servis u API-ju kreira obavijest "izlazi danas" (unutar aplikacije i SignalR; objavljuje se i push poruka, vidi *Push notifikacije (dan izlaska) i e-mail*).
+`GET /api/Reminder/upcoming?type=Movie|Series|Episode` daje nadolazeće filmove, nove serije i sljedeće epizode (epizode: sljedeća epizoda do 20 serija koje se emituju); podsjetnik pamti tip, sezonu, epizodu i datum izlaska, a push se šalje na taj sačuvani datum.
 
 ## Pregled API-ja
 
@@ -226,7 +247,7 @@ Sve rute su pod `/api` i traže JWT, osim: `User/login`, `register`, `refresh`, 
 | Forum | `Thread` (tagovi, oznaka spoilera, sortiranje), `Thread/tags`, `Thread/{id}/vote`, `Comment`, `Comment/{id}/vote` |
 | Moderacija | `Report` (korisnici prijavljuju sadržaj; admin odlučuje preko `Report/{id}/decision`), `Review/{id}/status`, `Thread/{id}/status` |
 | Liste / društveno | `Watchlist` (Watchlist + Interested), `UserList` (liste koje korisnik kreira: kreiranje/preimenovanje/brisanje, `UserList/{id}/items/{movieId}`; čitljive svakom prijavljenom korisniku, `?userId=` za tuđi profil), `Follow/{userId}`, `Follow/feed` (prikazuje i "created a list") |
-| Kviz | `Quiz/daily/start`, `Quiz/free/start`, `Quiz/submit`, `Quiz/streak`, `Quiz/leaderboard`, `Quiz/categories` |
+| Kviz | `Quiz/daily/start`, `Quiz/free/start`, `Quiz/{sessionId}/answer` (server mjeri vrijeme svakog pitanja: 20 s plus 2 s tolerancije za mrežu), `Quiz/streak`, `Quiz/leaderboard`, `Quiz/categories` |
 | Discover | `Discover` (preporuke s objašnjenjem), `Discover/swipe` |
 | Podsjetnici | `Reminder/upcoming`, `Reminder` (straničen kao svaka lista, `PageSize` najviše 100) |
 | Admin | `Dashboard/*`, `Export/community-activity`, `Export/content-popularity` (PDF), `AuditLog`, `QuizQuestion` (kategorija preko `categoryId`), `QuizCategory`, `Role` (kreiranje / preimenovanje / brisanje; `Admin` i `User` su fiksni), `AppSettings` |
