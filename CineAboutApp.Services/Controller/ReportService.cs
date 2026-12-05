@@ -93,17 +93,27 @@ namespace CineAboutApp.Services.Controller
             var reporterId = identity.GetCurrentUserId();
             var targets = await LoadTargetsAsync(request.TargetType, [request.TargetId], cancellationToken);
             if (!targets.TryGetValue(request.TargetId, out var target))
-                throw new NotFoundException("Sadržaj koji prijavljujete", request.TargetId);
+                throw new NotFoundException("The content you are reporting", request.TargetId);
+
+            if (await IsRemovedAsync(request.TargetType, request.TargetId, cancellationToken))
+            {
+                throw new NotFoundException(request.TargetType switch
+                {
+                    ReportTargetType.Review => "The review has been removed and can no longer be reported.",
+                    ReportTargetType.Thread => "The discussion has been removed and can no longer be reported.",
+                    _ => "The discussion has been removed and its comments can no longer be reported."
+                });
+            }
 
             if (target.AuthorId == reporterId)
-                throw new BusinessException("Ne možete prijaviti vlastiti sadržaj.");
+                throw new BusinessException("You cannot report your own content.");
 
             if (await db.Reports.AnyAsync(r => r.ReporterId == reporterId
                     && r.TargetType == request.TargetType
                     && r.TargetId == request.TargetId
                     && r.Status == ReportStatus.Pending, cancellationToken))
             {
-                throw new BusinessException("Već ste prijavili ovaj sadržaj. Prijava čeka obradu.");
+                throw new BusinessException("You have already reported this content. The report is awaiting review.");
             }
 
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
@@ -135,17 +145,17 @@ namespace CineAboutApp.Services.Controller
         public async Task<ReportResponse> DecideAsync(int id, ReportDecisionRequest request, CancellationToken cancellationToken = default)
         {
             var report = await db.Reports.FirstOrDefaultAsync(r => r.Id == id, cancellationToken)
-                ?? throw new NotFoundException("Prijava", id);
+                ?? throw new NotFoundException("Report", id);
 
             if (!AllowedTransitions[report.Status].Contains(request.Status))
             {
                 throw new BusinessException(report.Status == ReportStatus.Pending
-                    ? "Prijava se može samo riješiti ili odbaciti."
-                    : "Prijava je već obrađena i ne može se ponovo mijenjati.");
+                    ? "A report can only be resolved or dismissed."
+                    : "This report has already been processed and cannot be changed again.");
             }
 
             if (request.Status == ReportStatus.Dismissed && string.IsNullOrWhiteSpace(request.AdminNote))
-                throw new BusinessException("Unesite razlog odbacivanja prijave.");
+                throw new FieldValidationException("adminNote", "Enter the reason for dismissing the report.");
 
             var adminId = identity.GetCurrentUserId();
             var targets = await LoadTargetsAsync(report.TargetType, [report.TargetId], cancellationToken);
@@ -172,7 +182,7 @@ namespace CineAboutApp.Services.Controller
             {
                 await RemoveTargetAsync(report.TargetType, report.TargetId, cancellationToken);
             }
-            else if (request.Status == ReportStatus.Dismissed && report.TargetType == ReportTargetType.Review)
+            else if (report.TargetType == ReportTargetType.Review)
             {
                 await db.Reviews
                     .Where(r => r.Id == report.TargetId && r.Status == ReviewStatus.Reported)
@@ -181,11 +191,11 @@ namespace CineAboutApp.Services.Controller
 
             await transaction.CommitAsync(cancellationToken);
 
-            var verdict = request.Status == ReportStatus.Resolved ? "riješena" : "odbačena";
+            var verdict = request.Status == ReportStatus.Resolved ? "resolved" : "dismissed";
             await notifier.NotifyAsync(
                 related.Select(r => r.ReporterId),
-                $"Prijava {verdict}",
-                $"Vaša prijava je {verdict}. Hvala što činite zajednicu boljom.",
+                $"Report {verdict}",
+                $"Your report was {verdict}. Thank you for making the community better.",
                 new Dictionary<string, string> { ["type"] = "report_decision", ["reportId"] = id.ToString() },
                 cancellationToken);
 
@@ -193,8 +203,8 @@ namespace CineAboutApp.Services.Controller
             {
                 await notifier.NotifyAsync(
                     [target.AuthorId],
-                    "Sadržaj uklonjen",
-                    "Vaš sadržaj je uklonjen nakon prijave zbog kršenja pravila zajednice.",
+                    "Content removed",
+                    "Your content was removed after a report for violating the community rules.",
                     new Dictionary<string, string> { ["type"] = "content_removed" },
                     cancellationToken);
             }
@@ -234,6 +244,13 @@ namespace CineAboutApp.Services.Controller
                     break;
             }
         }
+
+        private Task<bool> IsRemovedAsync(ReportTargetType type, int id, CancellationToken ct) => type switch
+        {
+            ReportTargetType.Review => db.Reviews.AnyAsync(r => r.Id == id && r.Status == ReviewStatus.Removed, ct),
+            ReportTargetType.Thread => db.Threads.AnyAsync(t => t.Id == id && t.Status == ThreadStatus.Removed, ct),
+            _ => db.Comments.AnyAsync(c => c.Id == id && c.Thread.Status == ThreadStatus.Removed, ct)
+        };
 
         private async Task<Dictionary<int, Target>> LoadTargetsAsync(ReportTargetType type, IReadOnlyCollection<int> ids, CancellationToken ct)
         {

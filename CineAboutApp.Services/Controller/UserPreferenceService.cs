@@ -32,7 +32,7 @@ namespace CineAboutApp.Services.Controller
                 .ToListAsync(cancellationToken);
 
             if (validIds.Count != requested.Count)
-                throw new BusinessException("Odabrani žanr ne postoji.");
+                throw new BusinessException("The selected genre does not exist.");
 
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             await db.UserGenrePreferences.Where(p => p.UserId == userId).ExecuteDeleteAsync(cancellationToken);

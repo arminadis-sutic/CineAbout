@@ -11,6 +11,6 @@ namespace CineAboutApp.Models.Requests.User
         public string LastName { get; set; } = string.Empty;
         public int CountryId { get; set; }
         public bool IsActive { get; set; } = true;
-        public List<int> RoleIds { get; set; } = new List<int>();
+        public List<int>? RoleIds { get; set; }
     }
 }

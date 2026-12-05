@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/form_errors.dart';
 import '../../core/models.dart';
 import '../../core/paged_table.dart';
 import '../../core/repository.dart';
@@ -142,6 +143,8 @@ class _QuestionDialogState extends State<_QuestionDialog> {
   late String _correct = widget.question?.correct.isNotEmpty == true ? widget.question!.correct : 'A';
   late String _difficulty =
       widget.question?.difficulty.isNotEmpty == true ? widget.question!.difficulty : 'Easy';
+  final _errors = FormErrors(
+      ['text', 'optionA', 'optionB', 'optionC', 'optionD', 'correctOption', 'categoryId', 'difficulty']);
   bool _saving = false;
 
   @override
@@ -167,11 +170,14 @@ class _QuestionDialogState extends State<_QuestionDialog> {
   }
 
   Future<void> _save() async {
+    _errors.clear();
     if (!_form.currentState!.validate()) return;
     final repo = context.read<Repository>();
     setState(() => _saving = true);
-    final ok = await runAction(
+    final ok = await submitForm(
       context,
+      _form,
+      _errors,
       () => repo.saveQuestion(widget.question?.id, {
         'text': _text.text.trim(),
         'optionA': _options[0].text.trim(),
@@ -199,6 +205,7 @@ class _QuestionDialogState extends State<_QuestionDialog> {
         width: 540,
         child: Form(
           key: _form,
+          autovalidateMode: _errors.autovalidateMode,
           child: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               TextFormField(
@@ -206,7 +213,7 @@ class _QuestionDialogState extends State<_QuestionDialog> {
                 minLines: 2,
                 maxLines: 4,
                 decoration: const InputDecoration(labelText: 'Question *'),
-                validator: _required,
+                validator: _errors.check('text', _required),
               ),
               const SizedBox(height: 12),
               RadioGroup<String>(
@@ -225,7 +232,7 @@ class _QuestionDialogState extends State<_QuestionDialog> {
                       child: TextFormField(
                         controller: _options[i],
                         decoration: InputDecoration(labelText: 'Answer ${_letters[i]} *'),
-                        validator: _required,
+                        validator: _errors.check('option${_letters[i]}', _required),
                       ),
                     ),
                   ]),
@@ -237,6 +244,7 @@ class _QuestionDialogState extends State<_QuestionDialog> {
                 child: Text('Select the radio button next to the correct answer.',
                     style: TextStyle(color: AppColors.muted, fontSize: 12)),
               ),
+              FieldErrorText(_errors['correctOption']),
               const SizedBox(height: 12),
               Row(children: [
                 Expanded(
@@ -247,7 +255,7 @@ class _QuestionDialogState extends State<_QuestionDialog> {
                     decoration: const InputDecoration(labelText: 'Category *'),
                     items: [for (final c in _categories) DropdownMenuItem(value: c.id, child: Text(c.name))],
                     onChanged: (v) => setState(() => _categoryId = v),
-                    validator: (v) => v == null ? 'Required' : null,
+                    validator: _errors.check('categoryId', (v) => v == null ? 'Required' : null),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -261,6 +269,7 @@ class _QuestionDialogState extends State<_QuestionDialog> {
                       DropdownMenuItem(value: 'Hard', child: Text('Hard')),
                     ],
                     onChanged: (v) => setState(() => _difficulty = v ?? 'Easy'),
+                    validator: _errors.check('difficulty'),
                   ),
                 ),
               ]),

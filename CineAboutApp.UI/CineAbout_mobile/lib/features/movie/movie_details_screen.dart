@@ -361,67 +361,145 @@ class _ReviewsTab extends StatefulWidget {
 
 class _ReviewsTabState extends State<_ReviewsTab> {
   String _sort = 'Relevance';
-  Future<void> Function()? _reload;
+  final List<Review> _reviews = [];
+  Review? _mine;
+  int _page = 0;
+  bool _hasNext = false;
+  bool _loading = false;
+  Object? _error;
+  Future<void> Function()? _retry;
+  int _request = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFirstPage();
+  }
+
+  Future<void> _loadFirstPage() => _fetch(from: 1, to: 1, replace: true);
+
+  Future<void> _loadNextPage() => _fetch(from: _page + 1, to: _page + 1, replace: false);
+
+  Future<void> _refresh() => _fetch(from: 1, to: _page < 1 ? 1 : _page, replace: true);
+
+  Future<void> _fetch({required int from, required int to, required bool replace}) async {
+    final request = ++_request;
+    final repo = context.read<Repository>();
+    final me = context.read<AuthState>().userId;
+    final movieId = widget.movie.card.id;
+    final sort = _sort;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final loaded = <Review>[];
+      var page = from;
+      Paged<Review> result;
+      do {
+        result = await repo.reviews(movieId: movieId, sortBy: sort, page: page++);
+        loaded.addAll(result.items);
+      } while (page <= to && result.hasNext);
+      final mine = replace
+          ? (await repo.reviews(movieId: movieId, userId: me, pageSize: 1)).items.firstOrNull
+          : _mine;
+      if (!mounted || request != _request) return;
+      setState(() {
+        if (replace) _reviews.clear();
+        final known = _reviews.map((r) => r.id).toSet();
+        _reviews.addAll(loaded.where((r) => known.add(r.id)));
+        _mine = mine;
+        _page = result.currentPage;
+        _hasNext = result.hasNext;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted || request != _request) return;
+      setState(() {
+        _error = e;
+        _retry = () => _fetch(from: from, to: to, replace: replace);
+        _loading = false;
+      });
+    }
+  }
+
+  void _changeSort(String sort) {
+    if (sort == _sort) return;
+    setState(() {
+      _sort = sort;
+      _reviews.clear();
+      _page = 0;
+      _hasNext = false;
+    });
+    _loadFirstPage();
+  }
 
   Future<void> _write(Review? mine) async {
     final saved = await showReviewSheet(context, movie: widget.movie.card, existing: mine);
-    if (saved == true) {
-      await _reload?.call();
+    if (saved == true && mounted) {
+      await _refresh();
       widget.onChanged();
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final repo = context.read<Repository>();
     final me = context.read<AuthState>().userId;
-    return AsyncData<List<Review>>(
-      key: ValueKey('reviews-$_sort'),
-      load: () async => (await repo.reviews(movieId: widget.movie.card.id, sortBy: _sort, pageSize: 50)).items,
-      builder: (context, reviews, reload) {
-        _reload = reload;
-        final mine = reviews.where((r) => r.userId == me).firstOrNull;
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: FilledButton.icon(
-              onPressed: () => _write(mine),
-              icon: Icon(mine == null ? Icons.rate_review_outlined : Icons.edit_outlined, size: 18),
-              label: Text(mine == null ? 'Write a review' : 'Edit your review'),
+    final mine = _mine;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+        child: FilledButton.icon(
+          onPressed: _page == 0 ? null : () => _write(mine),
+          icon: Icon(mine == null ? Icons.rate_review_outlined : Icons.edit_outlined, size: 18),
+          label: Text(mine == null ? 'Write a review' : 'Edit your review'),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Wrap(spacing: 8, children: [
+          for (final s in const {'Relevance': 'Top', 'Date': 'Newest', 'Rating': 'Highest'}.entries)
+            ChoiceChip(
+              label: Text(s.value),
+              selected: _sort == s.key,
+              onSelected: (_) => _changeSort(s.key),
             ),
+        ]),
+      ),
+      if (_reviews.isEmpty && !_loading && _error == null)
+        const Padding(
+          padding: EdgeInsets.all(32),
+          child: Center(child: Text('No reviews yet. Be the first!', style: TextStyle(color: AppColors.muted))),
+        ),
+      for (final r in _reviews)
+        Padding(
+          key: ValueKey(r.id),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+          child: ReviewTile(
+            review: r,
+            isMine: r.userId == me,
+            onEdit: () => _write(r),
+            onChanged: () {
+              _refresh();
+              widget.onChanged();
+            },
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Wrap(spacing: 8, children: [
-              for (final s in const {'Relevance': 'Top', 'Date': 'Newest', 'Rating': 'Highest'}.entries)
-                ChoiceChip(
-                  label: Text(s.value),
-                  selected: _sort == s.key,
-                  onSelected: (_) => setState(() => _sort = s.key),
-                ),
-            ]),
+        ),
+      if (_loading)
+        const Padding(
+          padding: EdgeInsets.all(24),
+          child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+        )
+      else if (_error != null)
+        ErrorView(message: _error.toString(), onRetry: () => _retry?.call())
+      else if (_hasNext)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Center(
+            child: OutlinedButton(onPressed: _loadNextPage, child: const Text('Load more reviews')),
           ),
-          if (reviews.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(32),
-              child: Center(child: Text('No reviews yet. Be the first!', style: TextStyle(color: AppColors.muted))),
-            ),
-          for (final r in reviews)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-              child: ReviewTile(
-                review: r,
-                isMine: r.userId == me,
-                onEdit: () => _write(r),
-                onChanged: () {
-                  reload();
-                  widget.onChanged();
-                },
-              ),
-            ),
-        ]);
-      },
-    );
+        ),
+    ]);
   }
 }
 

@@ -14,17 +14,29 @@ namespace CineAboutApp.Models.Responses
         public QuizDifficulty Difficulty { get; set; }
     }
 
-    public class QuizStartResponse
+    public class QuizStateResponse
     {
         public int SessionId { get; set; }
         public QuizMode Mode { get; set; }
         public int SecondsPerQuestion { get; set; }
-        public List<QuizPlayQuestionResponse> Questions { get; set; } = new List<QuizPlayQuestionResponse>();
+        public int QuestionCount { get; set; }
+        public int QuestionNumber { get; set; }
+        public QuizPlayQuestionResponse? Question { get; set; }
+        public double RemainingSeconds { get; set; }
+        public bool Resumed { get; set; }
+        public int? ExpiredQuestionNumber { get; set; }
+        public QuizResultResponse? Result { get; set; }
     }
 
     public class QuizAnswerResultResponse
     {
         public int QuestionId { get; set; }
+        public string Text { get; set; } = string.Empty;
+        public string OptionA { get; set; } = string.Empty;
+        public string OptionB { get; set; } = string.Empty;
+        public string OptionC { get; set; } = string.Empty;
+        public string OptionD { get; set; } = string.Empty;
+        public string SelectedOption { get; set; } = string.Empty;
         public bool IsCorrect { get; set; }
         public string CorrectOption { get; set; } = string.Empty;
         public int Points { get; set; }

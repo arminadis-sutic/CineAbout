@@ -20,7 +20,7 @@ namespace CineAboutApp.WebAPI.Middleware
                     context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                     context.Response.ContentType = "application/json";
                     await context.Response.WriteAsync(
-                        "{\"errors\":{\"unauthorized\":[\"Sesija je istekla ili je poništena. Prijavite se ponovo.\"]}}");
+                        "{\"errors\":{\"unauthorized\":[\"Your session has expired or was ended. Please sign in again.\"]}}");
                     return;
                 }
             }

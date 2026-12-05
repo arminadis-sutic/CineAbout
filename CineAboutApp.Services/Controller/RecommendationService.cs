@@ -174,7 +174,7 @@ namespace CineAboutApp.Services.Controller
             var userId = identity.GetCurrentUserId();
 
             if (!await db.Movies.AnyAsync(m => m.Id == movieId && m.IsVisible, cancellationToken))
-                throw new NotFoundException("Film", movieId);
+                throw new NotFoundException("Movie", movieId);
 
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 

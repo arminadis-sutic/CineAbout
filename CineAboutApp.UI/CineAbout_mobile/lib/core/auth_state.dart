@@ -4,10 +4,22 @@ import 'package:jwt_decoder/jwt_decoder.dart';
 import 'api_client.dart';
 import 'push_service.dart';
 
+enum RegistrationOutcome { signedIn, awaitingActivation, signInFailed }
+
+class RegistrationResult {
+  const RegistrationResult(this.outcome, {this.reason});
+
+  final RegistrationOutcome outcome;
+  final String? reason;
+}
+
 class AuthState extends ChangeNotifier {
   AuthState(this.tokens) {
-    api = ApiClient(tokens, onSessionExpired: _sessionExpired);
+    api = ApiClient(tokens, onSessionExpired: sessionExpired);
   }
+
+  static const sessionEndedNotice =
+      'Your session has ended, for example after a change of your password, role or account status. Please sign in again.';
 
   final TokenStore tokens;
   late final ApiClient api;
@@ -16,11 +28,15 @@ class AuthState extends ChangeNotifier {
   bool _signedIn = false;
   int _userId = 0;
   String _username = '';
+  String? _notice;
 
   bool get ready => _ready;
   bool get signedIn => _signedIn;
   int get userId => _userId;
   String get username => _username;
+
+  /// Why the person was signed out against their will; the sign-in screen shows it until they sign in again.
+  String? get notice => _notice;
 
   Future<void> restore() async {
     final jwt = await tokens.jwt;
@@ -40,7 +56,7 @@ class AuthState extends ChangeNotifier {
     await _acceptTokens(data as Map);
   }
 
-  Future<bool> register({
+  Future<RegistrationResult> register({
     required String username,
     required String email,
     required String password,
@@ -48,7 +64,7 @@ class AuthState extends ChangeNotifier {
     required String lastName,
     required int countryId,
   }) async {
-    await api.post('User/register',
+    final account = await api.post('User/register',
         body: {
           'username': username,
           'email': email,
@@ -59,11 +75,16 @@ class AuthState extends ChangeNotifier {
           'countryId': countryId,
         },
         anonymous: true);
+    if (account is Map && account['isActive'] == false) {
+      return const RegistrationResult(RegistrationOutcome.awaitingActivation);
+    }
     try {
       await login(username, password);
-      return true;
+      return const RegistrationResult(RegistrationOutcome.signedIn);
+    } on ApiException catch (e) {
+      return RegistrationResult(RegistrationOutcome.signInFailed, reason: e.message);
     } catch (_) {
-      return false;
+      return const RegistrationResult(RegistrationOutcome.signInFailed);
     }
   }
 
@@ -93,6 +114,18 @@ class AuthState extends ChangeNotifier {
     _signedIn = false;
     _userId = 0;
     _username = '';
+    _notice = null;
+    notifyListeners();
+  }
+
+  /// Signs out on this device without asking the server, for example after the server has already ended the session.
+  Future<void> signOutLocally() async {
+    await PushService.instance.stop();
+    await tokens.clear();
+    _signedIn = false;
+    _userId = 0;
+    _username = '';
+    _notice = null;
     notifyListeners();
   }
 
@@ -101,13 +134,19 @@ class AuthState extends ChangeNotifier {
     await tokens.save(jwt, data['refreshToken'] as String);
     _apply(jwt);
     _signedIn = true;
+    _notice = null;
     notifyListeners();
     PushService.instance.register(api);
   }
 
-  void _sessionExpired() {
+  /// Called when the server has ended the session (the old token and the refresh both failed).
+  /// A request that was still running when the person signed out (or when there was no session at all) can come back unauthorised too;
+  /// there is no session left to end then, so it leaves no notice.
+  void sessionExpired() {
+    if (!_signedIn) return;
     _signedIn = false;
     _userId = 0;
+    _notice = sessionEndedNotice;
     notifyListeners();
   }
 

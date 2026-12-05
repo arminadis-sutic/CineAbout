@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/form_errors.dart';
 import '../../core/models.dart';
 import '../../core/paged_table.dart';
 import '../../core/repository.dart';
@@ -145,6 +146,7 @@ class _PersonDialogState extends State<_PersonDialog> {
   late final _photo = TextEditingController(text: widget.person?.photoUrl);
   late String _role = widget.person?.roleType ?? 'Actor';
   late DateTime _birth = widget.person?.birthDate ?? DateTime(1980);
+  final _errors = FormErrors(['fullName', 'roleType', 'birthDate', 'biography', 'photoUrl']);
   bool _saving = false;
 
   @override
@@ -162,15 +164,23 @@ class _PersonDialogState extends State<_PersonDialog> {
       firstDate: DateTime(1850),
       lastDate: DateTime.now(),
     );
-    if (picked != null) setState(() => _birth = picked);
+    if (picked != null) {
+      setState(() {
+        _birth = picked;
+        _errors.remove('birthDate');
+      });
+    }
   }
 
   Future<void> _save() async {
+    _errors.clear();
     if (!_form.currentState!.validate()) return;
     final repo = context.read<Repository>();
     setState(() => _saving = true);
-    final ok = await runAction(
+    final ok = await submitForm(
       context,
+      _form,
+      _errors,
       () => repo.savePerson(widget.person?.id, {
         'fullName': _name.text.trim(),
         'roleType': _role,
@@ -193,12 +203,13 @@ class _PersonDialogState extends State<_PersonDialog> {
         width: 460,
         child: Form(
           key: _form,
+          autovalidateMode: _errors.autovalidateMode,
           child: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               TextFormField(
                 controller: _name,
                 decoration: const InputDecoration(labelText: 'Full name *'),
-                validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+                validator: _errors.check('fullName', (v) => (v == null || v.trim().isEmpty) ? 'Required' : null),
               ),
               const SizedBox(height: 12),
               Row(children: [
@@ -211,6 +222,7 @@ class _PersonDialogState extends State<_PersonDialog> {
                       DropdownMenuItem(value: 'Director', child: Text('Director')),
                     ],
                     onChanged: (v) => setState(() => _role = v ?? 'Actor'),
+                    validator: _errors.check('roleType'),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -222,10 +234,12 @@ class _PersonDialogState extends State<_PersonDialog> {
                   ),
                 ),
               ]),
+              FieldErrorText(_errors['birthDate']),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _photo,
                 decoration: const InputDecoration(labelText: 'Photo URL'),
+                validator: _errors.check('photoUrl'),
               ),
               const SizedBox(height: 12),
               TextFormField(
@@ -233,6 +247,7 @@ class _PersonDialogState extends State<_PersonDialog> {
                 minLines: 3,
                 maxLines: 6,
                 decoration: const InputDecoration(labelText: 'Biography'),
+                validator: _errors.check('biography'),
               ),
             ]),
           ),
@@ -347,6 +362,7 @@ class _StudioDialogState extends State<_StudioDialog> {
   late final _logo = TextEditingController(text: widget.studio?.logoUrl);
   int? _countryId;
   List<Named> _countries = const [];
+  final _errors = FormErrors(['name', 'countryId', 'foundedYear', 'description', 'logoUrl']);
   bool _saving = false;
 
   @override
@@ -374,11 +390,14 @@ class _StudioDialogState extends State<_StudioDialog> {
   }
 
   Future<void> _save() async {
+    _errors.clear();
     if (!_form.currentState!.validate()) return;
     final repo = context.read<Repository>();
     setState(() => _saving = true);
-    final ok = await runAction(
+    final ok = await submitForm(
       context,
+      _form,
+      _errors,
       () => repo.saveStudio(widget.studio?.id, {
         'name': _name.text.trim(),
         'countryId': _countryId,
@@ -401,12 +420,13 @@ class _StudioDialogState extends State<_StudioDialog> {
         width: 460,
         child: Form(
           key: _form,
+          autovalidateMode: _errors.autovalidateMode,
           child: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               TextFormField(
                 controller: _name,
                 decoration: const InputDecoration(labelText: 'Name *'),
-                validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+                validator: _errors.check('name', (v) => (v == null || v.trim().isEmpty) ? 'Required' : null),
               ),
               const SizedBox(height: 12),
               Row(children: [
@@ -419,7 +439,7 @@ class _StudioDialogState extends State<_StudioDialog> {
                       for (final c in _countries)
                         DropdownMenuItem(value: c.id, child: Text(c.name)),
                     ],
-                    validator: (v) => v == null ? 'Required' : null,
+                    validator: _errors.check('countryId', (v) => v == null ? 'Required' : null),
                     onChanged: (v) => setState(() => _countryId = v),
                   ),
                 ),
@@ -430,10 +450,10 @@ class _StudioDialogState extends State<_StudioDialog> {
                     controller: _year,
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(labelText: 'Founded *'),
-                    validator: (v) {
+                    validator: _errors.check('foundedYear', (v) {
                       final n = int.tryParse(v ?? '');
                       return (n == null || n < 1800 || n > DateTime.now().year) ? 'Invalid' : null;
-                    },
+                    }),
                   ),
                 ),
               ]),
@@ -441,6 +461,7 @@ class _StudioDialogState extends State<_StudioDialog> {
               TextFormField(
                 controller: _logo,
                 decoration: const InputDecoration(labelText: 'Logo URL'),
+                validator: _errors.check('logoUrl'),
               ),
               const SizedBox(height: 12),
               TextFormField(
@@ -448,6 +469,7 @@ class _StudioDialogState extends State<_StudioDialog> {
                 minLines: 3,
                 maxLines: 5,
                 decoration: const InputDecoration(labelText: 'Description'),
+                validator: _errors.check('description'),
               ),
             ]),
           ),

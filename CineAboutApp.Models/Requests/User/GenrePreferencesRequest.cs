@@ -4,8 +4,8 @@ namespace CineAboutApp.Models.Requests.User
 {
     public class GenrePreferencesRequest
     {
-        [Required(ErrorMessage = "Lista žanrova je obavezna.")]
-        [MaxLength(30, ErrorMessage = "Možete odabrati najviše 30 žanrova.")]
+        [Required(ErrorMessage = "The list of genres is required.")]
+        [MaxLength(30, ErrorMessage = "You can select at most 30 genres.")]
         public List<int> GenreIds { get; set; } = new List<int>();
     }
 }

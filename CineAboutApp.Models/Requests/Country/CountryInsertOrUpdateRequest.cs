@@ -4,8 +4,8 @@ namespace CineAboutApp.Models.Requests.Country
 {
     public class CountryInsertOrUpdateRequest
     {
-        [Required(ErrorMessage = "Naziv države je obavezan.")]
-        [StringLength(200, ErrorMessage = "Naziv države može imati najviše 200 znakova.")]
+        [Required(ErrorMessage = "Country name is required.")]
+        [StringLength(200, ErrorMessage = "Country name must not exceed 200 characters.")]
         public required string Name { get; set; }
     }
 }

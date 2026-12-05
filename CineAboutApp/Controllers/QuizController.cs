@@ -13,16 +13,16 @@ namespace CineAboutApp.WebAPI.Controllers
     public class QuizController(IQuizService service) : ControllerBase
     {
         [HttpPost("daily/start")]
-        public async Task<ActionResult<QuizStartResponse>> StartDaily(CancellationToken cancellationToken = default)
+        public async Task<ActionResult<QuizStateResponse>> StartDaily(CancellationToken cancellationToken = default)
             => Ok(await service.StartDailyAsync(cancellationToken));
 
         [HttpPost("free/start")]
-        public async Task<ActionResult<QuizStartResponse>> StartFree([FromBody] FreeQuizRequest request, CancellationToken cancellationToken = default)
+        public async Task<ActionResult<QuizStateResponse>> StartFree([FromBody] FreeQuizRequest request, CancellationToken cancellationToken = default)
             => Ok(await service.StartFreeAsync(request, cancellationToken));
 
-        [HttpPost("submit")]
-        public async Task<ActionResult<QuizResultResponse>> Submit([FromBody] QuizSubmitRequest request, CancellationToken cancellationToken = default)
-            => Ok(await service.SubmitAsync(request, cancellationToken));
+        [HttpPost("{sessionId:int}/answer")]
+        public async Task<ActionResult<QuizStateResponse>> Answer([FromRoute] int sessionId, [FromBody] QuizAnswerRequest request, CancellationToken cancellationToken = default)
+            => Ok(await service.AnswerAsync(sessionId, request, cancellationToken));
 
         [HttpGet("streak")]
         public async Task<ActionResult<StreakResponse>> GetMyStreak(CancellationToken cancellationToken = default)

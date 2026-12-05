@@ -30,7 +30,7 @@ namespace CineAboutApp.Services.Controller
             var userId = identity.GetCurrentUserId();
             var thread = await db.Threads.AsNoTracking().FirstOrDefaultAsync(t => t.Id == request.ThreadId, cancellationToken);
             if (thread == null || thread.Status == ThreadStatus.Removed)
-                throw new NotFoundException("Diskusija", request.ThreadId);
+                throw new NotFoundException("Thread", request.ThreadId);
 
             if (thread.Status == ThreadStatus.Locked)
                 throw new BusinessException("Diskusija je zaključana i nije moguće dodavati komentare.");
@@ -51,8 +51,8 @@ namespace CineAboutApp.Services.Controller
                     .Where(u => u.Id == userId).Select(u => u.Username).FirstAsync(cancellationToken);
                 await notifier.NotifyAsync(
                     [thread.UserId],
-                    "Novi komentar",
-                    $"{author} je komentarisao/la vašu diskusiju '{thread.Title}'.",
+                    "New comment",
+                    $"{author} commented on your discussion '{thread.Title}'.",
                     new Dictionary<string, string> { ["type"] = "comment", ["threadId"] = thread.Id.ToString() },
                     cancellationToken);
             }
@@ -63,7 +63,7 @@ namespace CineAboutApp.Services.Controller
         public async Task<CommentResponse> UpdateAsync(int id, CommentUpdateRequest request, CancellationToken cancellationToken = default)
         {
             var comment = await db.Comments.Include(c => c.Thread).FirstOrDefaultAsync(c => c.Id == id, cancellationToken)
-                ?? throw new NotFoundException("Komentar", id);
+                ?? throw new NotFoundException("Comment", id);
 
             EnsureOwnerOrAdmin(comment.UserId);
             if (!identity.IsAdmin() && comment.Thread.Status != ThreadStatus.Active)
@@ -77,7 +77,7 @@ namespace CineAboutApp.Services.Controller
         public async Task DeleteAsync(int id, CancellationToken cancellationToken = default)
         {
             var comment = await db.Comments.FirstOrDefaultAsync(c => c.Id == id, cancellationToken)
-                ?? throw new NotFoundException("Komentar", id);
+                ?? throw new NotFoundException("Comment", id);
 
             EnsureOwnerOrAdmin(comment.UserId);
 
@@ -94,8 +94,14 @@ namespace CineAboutApp.Services.Controller
         public async Task<CommentResponse> VoteAsync(int id, bool isUpvote, CancellationToken cancellationToken = default)
         {
             var userId = identity.GetCurrentUserId();
-            if (!await db.Comments.AnyAsync(c => c.Id == id, cancellationToken))
-                throw new NotFoundException("Komentar", id);
+            var threadStatus = await db.Comments
+                .Where(c => c.Id == id)
+                .Select(c => (ThreadStatus?)c.Thread.Status)
+                .FirstOrDefaultAsync(cancellationToken)
+                ?? throw new NotFoundException("Comment", id);
+
+            if (threadStatus == ThreadStatus.Removed)
+                throw new NotFoundException("The discussion has been removed and its comments can no longer be voted on.");
 
             var vote = await db.CommentVotes.FirstOrDefaultAsync(v => v.CommentId == id && v.UserId == userId, cancellationToken);
             if (vote == null)
@@ -122,7 +128,7 @@ namespace CineAboutApp.Services.Controller
                 .Include(c => c.User)
                 .Include(c => c.CommentVotes)
                 .FirstOrDefaultAsync(c => c.Id == id, ct)
-                ?? throw new NotFoundException("Komentar", id);
+                ?? throw new NotFoundException("Comment", id);
 
             return ToResponse(comment, identity.GetCurrentUserIdNullable());
         }

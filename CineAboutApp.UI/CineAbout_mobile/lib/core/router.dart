@@ -104,7 +104,7 @@ GoRouter buildRouter(AuthState auth) {
       GoRoute(path: '/quiz', builder: (_, __) => const QuizHomeScreen()),
       GoRoute(
         path: '/quiz/play',
-        builder: (_, state) => QuizPlayScreen(quiz: state.extra! as QuizStart),
+        builder: (_, state) => QuizPlayScreen(start: state.extra! as QuizState),
       ),
       GoRoute(path: '/leaderboard', builder: (_, __) => const LeaderboardScreen()),
       GoRoute(

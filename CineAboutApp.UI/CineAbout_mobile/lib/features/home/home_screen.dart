@@ -96,10 +96,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                 ),
-              if (data.upcoming != null && data.upcoming!.isNotEmpty) ...[
-                const SectionTitle('Coming soon'),
-                _UpcomingRow(items: data.upcoming!, onChanged: reload),
-              ],
+              if (data.upcoming != null) UpcomingSection(movies: data.upcoming!),
               const SectionTitle('Top rated'),
               PosterRow(movies: top.take(12).toList()),
               if (series.isNotEmpty) ...[
@@ -171,32 +168,80 @@ class _DailyQuizCard extends StatelessWidget {
   }
 }
 
-class _UpcomingRow extends StatelessWidget {
-  const _UpcomingRow({required this.items, required this.onChanged});
+class UpcomingSection extends StatefulWidget {
+  const UpcomingSection({super.key, required this.movies});
 
-  final List<Upcoming> items;
-  final Future<void> Function() onChanged;
+  final List<Upcoming> movies;
+
+  @override
+  State<UpcomingSection> createState() => _UpcomingSectionState();
+}
+
+class _UpcomingSectionState extends State<UpcomingSection> {
+  String _type = 'Movie';
+  late List<Upcoming>? _loadedMovies = widget.movies;
+
+  @override
+  void didUpdateWidget(UpcomingSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.movies != widget.movies) _loadedMovies = widget.movies;
+  }
+
+  Future<List<Upcoming>> _load(Repository repo, String type) async {
+    final loaded = _loadedMovies;
+    if (type == 'Movie' && loaded != null) {
+      _loadedMovies = null;
+      return loaded;
+    }
+    return repo.upcoming(type);
+  }
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 250,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: items.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 12),
-        itemBuilder: (_, i) => _UpcomingCard(item: items[i], onChanged: onChanged),
+    final repo = context.read<Repository>();
+    final type = _type;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const SectionTitle('Coming soon'),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+        child: SegmentedButton<String>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(value: 'Movie', label: Text('Movies')),
+            ButtonSegment(value: 'Series', label: Text('Series')),
+            ButtonSegment(value: 'Episode', label: Text('Episodes')),
+          ],
+          selected: {_type},
+          onSelectionChanged: (s) => setState(() => _type = s.first),
+        ),
       ),
-    );
+      SizedBox(
+        height: 260,
+        child: AsyncData<List<Upcoming>>(
+          key: ValueKey('upcoming-$type-${identityHashCode(widget.movies)}'),
+          load: () => _load(repo, type),
+          builder: (context, items, _) => items.isEmpty
+              ? const Center(child: Text('Nothing announced yet.', style: TextStyle(color: AppColors.muted)))
+              : ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  itemCount: items.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 12),
+                  itemBuilder: (_, i) => _UpcomingCard(
+                    key: ValueKey('${items[i].mediaType}-${items[i].tmdbId}-${items[i].episodeLabel}'),
+                    item: items[i],
+                  ),
+                ),
+        ),
+      ),
+    ]);
   }
 }
 
 class _UpcomingCard extends StatefulWidget {
-  const _UpcomingCard({required this.item, required this.onChanged});
+  const _UpcomingCard({super.key, required this.item});
 
   final Upcoming item;
-  final Future<void> Function() onChanged;
 
   @override
   State<_UpcomingCard> createState() => _UpcomingCardState();
@@ -212,10 +257,10 @@ class _UpcomingCardState extends State<_UpcomingCard> {
     final ok = await runAction(context, () async {
       if (_reminder) {
         final mine = await repo.myReminders();
-        final r = mine.where((e) => e.tmdbId == widget.item.tmdbId).firstOrNull;
+        final r = mine.where((e) => e.matches(widget.item)).firstOrNull;
         if (r != null) await repo.deleteReminder(r.id);
       } else {
-        await repo.createReminder(widget.item.tmdbId);
+        await repo.createReminder(widget.item);
       }
     }, success: _reminder ? 'Reminder removed.' : 'We will remind you on release day.');
     if (!mounted) return;
@@ -250,8 +295,7 @@ class _UpcomingCardState extends State<_UpcomingCard> {
               visualDensity: VisualDensity.compact,
               tooltip: _reminder ? 'Remove reminder' : 'Remind me',
               onPressed: _busy ? null : _toggle,
-              icon: Icon(_reminder ? Icons.notifications_active : Icons.notifications_none,
-                  size: 18, color: _reminder ? AppColors.gold : null),
+              icon: Icon(_reminder ? Icons.notifications : Icons.notifications_none, size: 18),
             ),
           ),
         ]),
@@ -260,6 +304,11 @@ class _UpcomingCardState extends State<_UpcomingCard> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+        if (item.episodeLabel != null)
+          Text(item.episodeLabel!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: AppColors.muted, fontSize: 12)),
       ]),
     );
   }

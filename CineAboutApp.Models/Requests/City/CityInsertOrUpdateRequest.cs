@@ -4,11 +4,11 @@ namespace CineAboutApp.Models.Requests.City
 {
     public class CityInsertOrUpdateRequest
     {
-        [Required(ErrorMessage = "Naziv grada je obavezan.")]
-        [StringLength(200, ErrorMessage = "Naziv grada može imati najviše 200 znakova.")]
+        [Required(ErrorMessage = "City name is required.")]
+        [StringLength(200, ErrorMessage = "City name must not exceed 200 characters.")]
         public required string Name { get; set; }
 
-        [Range(1, int.MaxValue, ErrorMessage = "Odaberite državu.")]
+        [Range(1, int.MaxValue, ErrorMessage = "Select a country.")]
         public int CountryId { get; set; }
     }
 }

@@ -62,7 +62,7 @@ namespace CineAboutApp.Services.Controller
 
         protected override async Task BeforeCreate(Role entity, RoleInsertOrUpdateRequest request, CancellationToken cancellationToken = default)
         {
-            request.Name = ReferenceNameGuard.Normalize(request.Name, "Uloga");
+            request.Name = ReferenceNameGuard.Normalize(request.Name, "Role");
             await EnsureUniqueAsync(null, request.Name, cancellationToken);
             entity.Name = request.Name;
         }
@@ -72,7 +72,7 @@ namespace CineAboutApp.Services.Controller
             if (IsBuiltIn(entity.Name))
                 throw new UserException($"Uloga '{entity.Name}' je ugrađena (koriste je ovlaštenja aplikacije) i ne može se mijenjati.");
 
-            request.Name = ReferenceNameGuard.Normalize(request.Name, "Uloga");
+            request.Name = ReferenceNameGuard.Normalize(request.Name, "Role");
             await EnsureUniqueAsync(entity.Id, request.Name, cancellationToken);
         }
 
@@ -89,7 +89,7 @@ namespace CineAboutApp.Services.Controller
         private async Task EnsureUniqueAsync(int? ignoreId, string name, CancellationToken cancellationToken)
         {
             if (await db.Roles.AnyAsync(r => r.Name == name && r.Id != ignoreId, cancellationToken))
-                throw new UserException($"Uloga '{name}' već postoji.");
+                throw new FieldValidationException("name", $"Role '{name}' already exists.");
         }
 
         protected override IQueryable<Role> ApplyFilters(IQueryable<Role> query, RoleSearchObject search)

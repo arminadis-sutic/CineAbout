@@ -32,10 +32,17 @@ namespace CineAboutApp.WebAPI.Middleware
         {
             var statusCode = (int)HttpStatusCode.InternalServerError;
             var errorKey = "serverError";
-            var errorMessage = "Došlo je do greške na serveru. Molimo pokušajte ponovo.";
+            var errorMessage = "A server error occurred. Please try again.";
+            IReadOnlyDictionary<string, string[]>? fieldErrors = null;
 
             switch (exception)
             {
+                case FieldValidationException ex:
+                    statusCode = (int)HttpStatusCode.BadRequest;
+                    errorMessage = ex.Message;
+                    fieldErrors = ex.Errors;
+                    break;
+
                 case NotFoundException ex:
                     statusCode = (int)HttpStatusCode.NotFound;
                     errorKey = "notFound";
@@ -58,13 +65,13 @@ namespace CineAboutApp.WebAPI.Middleware
                 case DbUpdateException dbEx when dbEx.InnerException?.Message.Contains("REFERENCE constraint", StringComparison.OrdinalIgnoreCase) == true:
                     statusCode = (int)HttpStatusCode.BadRequest;
                     errorKey = "userError";
-                    errorMessage = "Zapis se ne može obrisati jer ga koriste drugi zapisi. Prvo uklonite ili promijenite povezane zapise.";
+                    errorMessage = "The record cannot be deleted because other records use it. Remove or change the related records first.";
                     break;
 
                 case DbUpdateException dbEx when dbEx.InnerException?.Message.Contains("duplicate key", StringComparison.OrdinalIgnoreCase) == true:
                     statusCode = (int)HttpStatusCode.BadRequest;
                     errorKey = "userError";
-                    errorMessage = "Zapis s istim nazivom već postoji.";
+                    errorMessage = "A record with the same name already exists.";
                     break;
             }
 
@@ -82,7 +89,7 @@ namespace CineAboutApp.WebAPI.Middleware
 
             var result = JsonSerializer.Serialize(new
             {
-                errors = new Dictionary<string, string[]>
+                errors = fieldErrors ?? new Dictionary<string, string[]>
                 {
                     [errorKey] = new[] { errorMessage }
                 }

@@ -11,12 +11,12 @@ namespace CineAboutApp.Services.Controller
             var trimmed = name?.Trim();
             if (string.IsNullOrEmpty(trimmed))
             {
-                throw new UserException($"{noun}: naziv je obavezan.");
+                throw new FieldValidationException("name", $"{noun}: name is required.");
             }
 
             if (trimmed.Length > MaxLength)
             {
-                throw new UserException($"{noun}: naziv može imati najviše {MaxLength} znakova.");
+                throw new FieldValidationException("name", $"{noun}: name must not exceed {MaxLength} characters.");
             }
 
             return trimmed;

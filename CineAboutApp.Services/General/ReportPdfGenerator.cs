@@ -5,6 +5,11 @@ using System.Text;
 
 namespace CineAboutApp.Services.General;
 
+public record ContentPopularityRow(string Title, int ReviewCount, double? AvgRating, int WatchlistCount, int InterestedCount, int ThreadCount)
+{
+    public int TotalActivity => ReviewCount + WatchlistCount + InterestedCount + ThreadCount;
+}
+
 public class ReportPdfGenerator(HtmlToPdfGenerator pdfGenerator, ILogger<ReportPdfGenerator> logger)
 {
     private static string E(string? value) => WebUtility.HtmlEncode(value ?? string.Empty);
@@ -87,7 +92,7 @@ public class ReportPdfGenerator(HtmlToPdfGenerator pdfGenerator, ILogger<ReportP
     public async Task<byte[]> GenerateContentPopularityReportPdfAsync(
         DateTime startDate,
         DateTime endDate,
-        List<(string Title, int ReviewCount, double AvgRating, int WatchlistCount, int ThreadCount)> topMovies,
+        List<ContentPopularityRow> topMovies,
         CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Generating Content Popularity Report PDF for {Start} - {End}", startDate, endDate);
@@ -104,19 +109,20 @@ public class ReportPdfGenerator(HtmlToPdfGenerator pdfGenerator, ILogger<ReportP
         }
         else
         {
-            html.AppendLine("<h2>Najpopularniji naslovi (recenzije + watchlist + diskusije u periodu)</h2>");
+            html.AppendLine("<h2>Najpopularniji naslovi (recenzije + watchlist + interested + diskusije u periodu)</h2>");
             html.AppendLine(BarChartSvg(
                 topMovies.Select(m => m.Title.Length > 14 ? m.Title[..13] + "…" : m.Title).ToList(),
-                topMovies.Select(m => m.ReviewCount + m.WatchlistCount + m.ThreadCount).ToList()));
+                topMovies.Select(m => m.TotalActivity).ToList()));
         }
 
         html.AppendLine("<table class='stats-table'>");
-        html.AppendLine("<thead><tr><th>#</th><th>Naslov</th><th>Broj recenzija</th><th>Prosječna ocjena</th><th>Watchlist dodavanja</th><th>Forum diskusije</th></tr></thead><tbody>");
+        html.AppendLine("<thead><tr><th>#</th><th>Naslov</th><th>Broj recenzija</th><th>Prosječna ocjena</th><th>Watchlist dodavanja</th><th>Interested dodavanja</th><th>Forum diskusije</th></tr></thead><tbody>");
 
         var rank = 1;
         foreach (var movie in topMovies)
         {
-            html.AppendLine($"<tr><td>{rank}.</td><td>{E(movie.Title)}</td><td>{movie.ReviewCount}</td><td>{movie.AvgRating.ToString("0.0", CultureInfo.InvariantCulture)}</td><td>{movie.WatchlistCount}</td><td>{movie.ThreadCount}</td></tr>");
+            var average = movie.AvgRating?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-";
+            html.AppendLine($"<tr><td>{rank}.</td><td>{E(movie.Title)}</td><td>{movie.ReviewCount}</td><td>{average}</td><td>{movie.WatchlistCount}</td><td>{movie.InterestedCount}</td><td>{movie.ThreadCount}</td></tr>");
             rank++;
         }
 

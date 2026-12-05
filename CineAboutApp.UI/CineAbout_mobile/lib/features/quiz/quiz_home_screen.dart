@@ -25,7 +25,7 @@ class _QuizHomeScreenState extends State<QuizHomeScreen> {
   int _version = 0;
   bool _starting = false;
 
-  Future<void> _start(Future<QuizStart> Function() begin) async {
+  Future<void> _start(Future<QuizState> Function() begin) async {
     setState(() => _starting = true);
     try {
       final quiz = await begin();

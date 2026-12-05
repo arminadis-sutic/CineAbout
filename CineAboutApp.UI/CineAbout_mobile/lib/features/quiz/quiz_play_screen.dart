@@ -10,9 +10,10 @@ import '../../core/theme.dart';
 import '../../core/widgets.dart';
 
 class QuizPlayScreen extends StatefulWidget {
-  const QuizPlayScreen({super.key, required this.quiz});
+  const QuizPlayScreen({super.key, required this.start, this.stopwatch});
 
-  final QuizStart quiz;
+  final QuizState start;
+  final Stopwatch? stopwatch;
 
   @override
   State<QuizPlayScreen> createState() => _QuizPlayScreenState();
@@ -21,23 +22,19 @@ class QuizPlayScreen extends StatefulWidget {
 class _QuizPlayScreenState extends State<QuizPlayScreen> {
   static const _letters = ['A', 'B', 'C', 'D'];
 
-  final List<Map<String, dynamic>> _answers = [];
-  final Map<int, String> _picked = {};
-  final Stopwatch _watch = Stopwatch();
+  late final Stopwatch _watch = widget.stopwatch ?? Stopwatch();
+  late QuizState _state;
   Timer? _ticker;
-  int _index = 0;
   int _left = 0;
   String? _selected;
-  bool _submitting = false;
-  QuizResult? _result;
+  bool _sending = false;
   String? _error;
-
-  QuizStart get _quiz => widget.quiz;
+  String? _notice;
 
   @override
   void initState() {
     super.initState();
-    _startQuestion();
+    _show(widget.start);
   }
 
   @override
@@ -46,77 +43,86 @@ class _QuizPlayScreenState extends State<QuizPlayScreen> {
     super.dispose();
   }
 
-  void _startQuestion() {
+  void _show(QuizState state) {
     _ticker?.cancel();
-    _left = _quiz.secondsPerQuestion;
+    _state = state;
     _selected = null;
+    _sending = false;
+    _error = null;
+    _notice = _noticeFor(state);
+    _left = _secondsLeft(state.remainingSeconds);
+    if (state.result != null) return;
     _watch
       ..reset()
       ..start();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+    _ticker = Timer.periodic(const Duration(milliseconds: 250), (_) {
       if (!mounted) return;
-      setState(() => _left--);
-      if (_left <= 0) _answer('');
+      final remaining = _state.remainingSeconds - _watch.elapsedMilliseconds / 1000;
+      final left = _secondsLeft(remaining);
+      if (left != _left) setState(() => _left = left);
+      if (remaining <= 0) _answer('');
     });
   }
 
-  void _answer(String letter) {
-    if (_selected != null) return;
+  static int _secondsLeft(double seconds) => seconds <= 0 ? 0 : seconds.ceil();
+
+  static String? _noticeFor(QuizState state) {
+    if (state.expiredQuestionNumber != null) {
+      return 'Time ran out for question ${state.expiredQuestionNumber}.';
+    }
+    if (state.resumed && state.question != null) {
+      return 'Quiz resumed: ${_secondsLeft(state.remainingSeconds)} s left for this question.';
+    }
+    return null;
+  }
+
+  Future<void> _answer(String letter) async {
+    if (_sending) return;
     _ticker?.cancel();
-    _watch.stop();
-    final seconds = (_watch.elapsedMilliseconds / 1000).clamp(0, 120).toDouble();
-    final q = _quiz.questions[_index];
-    _answers.add({'questionId': q.id, 'selectedOption': letter, 'responseSeconds': seconds});
-    _picked[q.id] = letter;
-    setState(() => _selected = letter);
-    Future.delayed(const Duration(milliseconds: 450), () {
-      if (!mounted) return;
-      if (_index + 1 < _quiz.questions.length) {
-        setState(() => _index++);
-        _startQuestion();
-      } else {
-        _submit();
-      }
-    });
-  }
-
-  Future<void> _submit() async {
     final repo = context.read<Repository>();
+    final question = _state.question!;
     setState(() {
-      _submitting = true;
+      _sending = true;
+      _selected = letter;
       _error = null;
     });
     try {
-      final result = await repo.submitQuiz(_quiz.sessionId, _answers);
-      if (mounted) setState(() => _result = result);
+      final next = await repo.answerQuiz(_state.sessionId, question.id, letter);
+      if (mounted) setState(() => _show(next));
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _submitting = false);
+      if (mounted) {
+        setState(() {
+          _sending = false;
+          _error = e.toString();
+        });
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_result != null) return _ResultView(quiz: _quiz, result: _result!, picked: _picked);
-    if (_submitting || _error != null) {
+    final result = _state.result;
+    if (result != null) return _ResultView(result: result, notice: _notice);
+    if (_error != null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Quiz')),
-        body: _error != null
-            ? ErrorView(message: _error!, onRetry: _submit)
-            : const Center(child: CircularProgressIndicator()),
+        body: ErrorView(message: _error!, onRetry: () => _answer(_selected ?? '')),
       );
     }
-    final q = _quiz.questions[_index];
-    final fraction = _left / _quiz.secondsPerQuestion;
+    final q = _state.question!;
+    final fraction = _left / _state.secondsPerQuestion;
     return Scaffold(
       appBar: AppBar(
-        title: Text('Question ${_index + 1}/${_quiz.questions.length}'),
+        title: Text('Question ${_state.questionNumber}/${_state.questionCount}'),
         leading: IconButton(
           icon: const Icon(Icons.close),
           onPressed: () async {
             final yes = await confirm(context,
-                title: 'Leave quiz', message: 'Your progress will be lost.', confirmLabel: 'Leave');
+                title: 'Leave quiz',
+                message: _state.mode == 'Daily'
+                    ? 'You can resume the daily quiz later today. The time for the current question keeps running.'
+                    : 'Your progress will be lost.',
+                confirmLabel: 'Leave');
             if (yes && context.mounted) context.pop();
           },
         ),
@@ -124,6 +130,10 @@ class _QuizPlayScreenState extends State<QuizPlayScreen> {
       body: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (_notice != null) ...[
+            Text(_notice!, style: const TextStyle(color: AppColors.amber, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 12),
+          ],
           ClipRRect(
             borderRadius: BorderRadius.circular(6),
             child: LinearProgressIndicator(
@@ -155,7 +165,7 @@ class _QuizPlayScreenState extends State<QuizPlayScreen> {
                     side: BorderSide(
                         color: _selected == _letters[i] ? AppColors.red : AppColors.border),
                   ),
-                  onPressed: _selected == null ? () => _answer(_letters[i]) : null,
+                  onPressed: _sending ? null : () => _answer(_letters[i]),
                   child: Row(children: [
                     Text('${_letters[i]}.  ',
                         style: const TextStyle(color: AppColors.red, fontWeight: FontWeight.w900)),
@@ -170,18 +180,20 @@ class _QuizPlayScreenState extends State<QuizPlayScreen> {
 }
 
 class _ResultView extends StatelessWidget {
-  const _ResultView({required this.quiz, required this.result, required this.picked});
+  const _ResultView({required this.result, this.notice});
 
-  final QuizStart quiz;
   final QuizResult result;
-  final Map<int, String> picked;
+  final String? notice;
 
   @override
   Widget build(BuildContext context) {
-    final byId = {for (final a in result.answers) a.questionId: a};
     return Scaffold(
       appBar: AppBar(title: const Text('Results')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
+        if (notice != null) ...[
+          Text(notice!, style: const TextStyle(color: AppColors.amber, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 12),
+        ],
         Container(
           padding: const EdgeInsets.all(24),
           decoration: BoxDecoration(
@@ -203,14 +215,13 @@ class _ResultView extends StatelessWidget {
           ]),
         ),
         const SectionTitle('Quiz review'),
-        for (final q in quiz.questions)
+        for (final a in result.answers)
           Builder(builder: (context) {
-            final a = byId[q.id];
-            final correct = a?.isCorrect ?? false;
-            final mine = picked[q.id] ?? '';
+            final correct = a.isCorrect;
+            final mine = a.selectedOption;
             String text(String letter) {
               final i = 'ABCD'.indexOf(letter);
-              return i < 0 ? '—' : '$letter. ${q.options[i]}';
+              return i < 0 ? '—' : '$letter. ${a.options[i]}';
             }
 
             return Padding(
@@ -224,11 +235,11 @@ class _ResultView extends StatelessWidget {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(q.text, style: const TextStyle(fontWeight: FontWeight.w700)),
+                        Text(a.text, style: const TextStyle(fontWeight: FontWeight.w700)),
                         const SizedBox(height: 6),
                         Text('Your answer: ${mine.isEmpty ? 'no answer' : text(mine)}',
                             style: const TextStyle(color: AppColors.muted, fontSize: 13)),
-                        if (!correct && a != null)
+                        if (!correct)
                           Text('Correct answer: ${text(a.correctOption)}',
                               style: const TextStyle(color: AppColors.green, fontSize: 13)),
                       ]),

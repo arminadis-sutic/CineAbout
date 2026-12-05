@@ -26,14 +26,14 @@ namespace CineAboutApp.Services.Controller
 
         protected override async Task BeforeCreate(AwardType entity, AwardTypeInsertOrUpdateRequest request, CancellationToken cancellationToken = default)
         {
-            request.Name = ReferenceNameGuard.Normalize(request.Name, "Tip nagrade");
+            request.Name = ReferenceNameGuard.Normalize(request.Name, "Award type");
             await EnsureUniqueAsync(null, request.Name, cancellationToken);
             entity.Name = request.Name;
         }
 
         protected override async Task BeforeUpdate(AwardType entity, AwardTypeInsertOrUpdateRequest request, CancellationToken cancellationToken = default)
         {
-            request.Name = ReferenceNameGuard.Normalize(request.Name, "Tip nagrade");
+            request.Name = ReferenceNameGuard.Normalize(request.Name, "Award type");
             await EnsureUniqueAsync(entity.Id, request.Name, cancellationToken);
         }
 
@@ -41,7 +41,7 @@ namespace CineAboutApp.Services.Controller
         {
             if (await db.AwardTypes.AnyAsync(a => a.Name == name && a.Id != ignoreId, cancellationToken))
             {
-                throw new UserException($"Tip nagrade '{name}' već postoji.");
+                throw new FieldValidationException("name", $"Award type '{name}' already exists.");
             }
         }
 

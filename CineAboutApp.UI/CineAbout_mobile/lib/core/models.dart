@@ -285,28 +285,42 @@ class QuizQuestion {
   final List<String> options;
 }
 
-class QuizStart {
-  QuizStart(Map<String, dynamic> j)
+class QuizState {
+  QuizState(Map<String, dynamic> j)
       : sessionId = _int(j['sessionId']),
         mode = _str(j['mode']),
         secondsPerQuestion = _int(j['secondsPerQuestion']),
-        questions = _list(j['questions']).map(QuizQuestion.new).toList();
+        questionCount = _int(j['questionCount']),
+        questionNumber = _int(j['questionNumber']),
+        question = j['question'] == null ? null : QuizQuestion(j['question'] as Map<String, dynamic>),
+        remainingSeconds = _double(j['remainingSeconds']),
+        resumed = j['resumed'] == true,
+        expiredQuestionNumber = j['expiredQuestionNumber'] == null ? null : _int(j['expiredQuestionNumber']),
+        result = j['result'] == null ? null : QuizResult(j['result'] as Map<String, dynamic>);
 
-  final int sessionId, secondsPerQuestion;
+  final int sessionId, secondsPerQuestion, questionCount, questionNumber;
   final String mode;
-  final List<QuizQuestion> questions;
+  final QuizQuestion? question;
+  final double remainingSeconds;
+  final bool resumed;
+  final int? expiredQuestionNumber;
+  final QuizResult? result;
 }
 
 class QuizAnswerResult {
   QuizAnswerResult(Map<String, dynamic> j)
       : questionId = _int(j['questionId']),
+        text = _str(j['text']),
+        options = [_str(j['optionA']), _str(j['optionB']), _str(j['optionC']), _str(j['optionD'])],
+        selectedOption = _str(j['selectedOption']),
         isCorrect = j['isCorrect'] == true,
         correctOption = _str(j['correctOption']),
         points = _int(j['points']);
 
   final int questionId, points;
   final bool isCorrect;
-  final String correctOption;
+  final String text, selectedOption, correctOption;
+  final List<String> options;
 }
 
 class QuizResult {
@@ -365,6 +379,7 @@ class PublicProfile {
         bio = _str(j['bio']),
         city = _str(j['city']),
         isFollowed = j['isFollowedByCurrentUser'] == true,
+        canBeFollowed = j['canBeFollowed'] != false,
         followers = _int(j['followersCount']),
         following = _int(j['followingCount']),
         rated = _int(j['ratedMoviesCount']),
@@ -376,6 +391,7 @@ class PublicProfile {
   final String username, firstName, lastName, bio, city;
   final String? imageUrl;
   final bool isFollowed;
+  final bool canBeFollowed;
 
   String get displayName {
     final full = '$firstName $lastName'.trim();
@@ -402,15 +418,14 @@ class MyProfile {
         followers = _int(j['followersCount']),
         following = _int(j['followingCount']),
         isPublic = j['isProfilePublic'] != false,
-        pushEnabled = j['pushNotificationsEnabled'] != false,
-        emailEnabled = j['emailNotificationsEnabled'] != false;
+        pushEnabled = j['pushNotificationsEnabled'] != false;
 
   final int id, rated, threads, comments, streak, followers, following;
   final String username, firstName, lastName, bio, city, phone;
   final DateTime? dateOfBirth;
   final String? imageUrl;
   final int? cityId;
-  final bool isPublic, pushEnabled, emailEnabled;
+  final bool isPublic, pushEnabled;
 }
 
 class MyAccount {
@@ -480,6 +495,10 @@ class FeedItem {
 class Upcoming {
   Upcoming(Map<String, dynamic> j)
       : tmdbId = _int(j['tmdbId']),
+        mediaType = _strOrNull(j['mediaType']) ?? 'Movie',
+        season = j['seasonNumber'] == null ? null : _int(j['seasonNumber']),
+        episode = j['episodeNumber'] == null ? null : _int(j['episodeNumber']),
+        episodeTitle = _strOrNull(j['episodeTitle']),
         title = _str(j['title']),
         overview = _str(j['overview']),
         posterUrl = _strOrNull(j['posterUrl']),
@@ -488,25 +507,39 @@ class Upcoming {
         hasReminder = j['hasReminder'] == true;
 
   final int tmdbId, daysUntil;
-  final String title, overview;
-  final String? posterUrl;
+  final int? season, episode;
+  final String mediaType, title, overview;
+  final String? episodeTitle, posterUrl;
   final DateTime releaseDate;
   final bool hasReminder;
+
+  String? get episodeLabel {
+    if (season == null || episode == null) return null;
+    final name = episodeTitle == null ? '' : ' · $episodeTitle';
+    return 'S${season}E$episode$name';
+  }
 }
 
 class Reminder {
   Reminder(Map<String, dynamic> j)
       : id = _int(j['id']),
         tmdbId = _int(j['tmdbId']),
+        mediaType = _strOrNull(j['mediaType']) ?? 'Movie',
+        season = j['seasonNumber'] == null ? null : _int(j['seasonNumber']),
+        episode = j['episodeNumber'] == null ? null : _int(j['episodeNumber']),
         title = _str(j['title']),
         posterUrl = _strOrNull(j['posterUrl']),
         releaseDate = _date(j['releaseDate']),
         daysUntil = _int(j['daysUntilRelease']);
 
   final int id, tmdbId, daysUntil;
-  final String title;
+  final int? season, episode;
+  final String mediaType, title;
   final String? posterUrl;
   final DateTime releaseDate;
+
+  bool matches(Upcoming item) =>
+      tmdbId == item.tmdbId && mediaType == item.mediaType && season == item.season && episode == item.episode;
 }
 
 class AppNotification {

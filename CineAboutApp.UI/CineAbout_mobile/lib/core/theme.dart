@@ -56,6 +56,7 @@ ThemeData buildTheme() {
       enabledBorder: inputBorder,
       focusedBorder: inputBorder.copyWith(borderSide: const BorderSide(color: AppColors.red)),
       hintStyle: const TextStyle(color: AppColors.muted),
+      errorMaxLines: 6,
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(

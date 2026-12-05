@@ -24,17 +24,17 @@ namespace CineAboutApp.Services.Controller
         {
             if (file.Length <= 0)
             {
-                throw new UserException("Slikovna datoteka je prazna.");
+                throw new UserException("The image file is empty.");
             }
 
             if (file.Length > MaxBytes)
             {
-                throw new UserException($"Slika može imati najviše {MaxBytes / (1024 * 1024)} MB.");
+                throw new UserException($"The image must not exceed {MaxBytes / (1024 * 1024)} MB.");
             }
 
             if (!AllowedContentTypes.Contains((file.ContentType ?? string.Empty).Trim().ToLowerInvariant()))
             {
-                throw new UserException("Dozvoljeni formati slike su JPG, PNG i WEBP.");
+                throw new UserException("Allowed image formats are JPG, PNG and WEBP.");
             }
         }
     }
@@ -78,8 +78,8 @@ namespace CineAboutApp.Services.Controller
             response.ThreadsCount = await db.Threads.CountAsync(t => t.UserId == userId, ct);
             response.CommentsCount = await db.Comments.CountAsync(c => c.UserId == userId, ct);
             response.CurrentStreak = await GetEffectiveStreakAsync(userId, ct);
-            response.FollowersCount = await db.Set<Follow>().CountAsync(f => f.FollowingId == userId, ct);
-            response.FollowingCount = await db.Set<Follow>().CountAsync(f => f.FollowerId == userId, ct);
+            response.FollowersCount = await FollowersOf(userId).CountAsync(ct);
+            response.FollowingCount = await FollowedBy(userId).CountAsync(ct);
 
             return response;
         }
@@ -91,7 +91,7 @@ namespace CineAboutApp.Services.Controller
             var validation = await new UserProfileUpdateValidator().ValidateAsync(request, ct);
             if (!validation.IsValid)
             {
-                throw new UserException(string.Join(" ", validation.Errors.Select(e => e.ErrorMessage).Distinct()));
+                throw validation.ToFieldException();
             }
 
             var profile = await db.UserProfiles.FirstOrDefaultAsync(up => up.UserId == userId, ct);
@@ -114,7 +114,7 @@ namespace CineAboutApp.Services.Controller
                 }
                 else
                 {
-                    throw new UserException("Odabrani grad ne postoji.");
+                    throw new FieldValidationException("cityId", "The selected city does not exist.");
                 }
             }
             if (IsSet(request.Phone)) profile.Phone = request.Phone;
@@ -144,7 +144,7 @@ namespace CineAboutApp.Services.Controller
                 }
                 catch (ArgumentException ex)
                 {
-                    throw new UserException($"Slikovna datoteka nije prihvaćena: {ex.Message}");
+                    throw new UserException($"The image file was not accepted: {ex.Message}");
                 }
 
                 profile.ProfileImageUrl = ProfileImages.ToUrl(profile.UserId, newFile);
@@ -187,11 +187,13 @@ namespace CineAboutApp.Services.Controller
                     .ThenInclude(u => u.Country)
                 .FirstOrDefaultAsync(up => up.UserId == userId, ct);
 
-            if (profile == null || !profile.IsProfilePublic || profile.User!.IsDeleted) return null;
+            if (profile == null || profile.User!.IsDeleted) return null;
 
             int? currentUserId = identityService.IsAuthenticated()
                 ? identityService.GetCurrentUserId()
                 : null;
+
+            if (!profile.IsProfilePublic && currentUserId != userId) return null;
 
             bool isFollowedByCurrentUser = false;
             if (currentUserId.HasValue && currentUserId.Value != userId)
@@ -216,8 +218,9 @@ namespace CineAboutApp.Services.Controller
                 Phone = profile.IsPhonePublic ? profile.Phone : null,
                 Email = profile.IsEmailPublic ? profile.User.Email : null,
                 IsFollowedByCurrentUser = isFollowedByCurrentUser,
-                FollowersCount = await db.Set<Follow>().CountAsync(f => f.FollowingId == userId, ct),
-                FollowingCount = await db.Set<Follow>().CountAsync(f => f.FollowerId == userId, ct),
+                CanBeFollowed = FollowableAccounts.IsFollowable(profile.User!),
+                FollowersCount = await FollowersOf(userId).CountAsync(ct),
+                FollowingCount = await FollowedBy(userId).CountAsync(ct),
                 RatedMoviesCount = await db.Reviews.CountAsync(r => r.UserId == userId, ct),
                 ReviewsCount = await db.Reviews.CountAsync(r => r.UserId == userId && r.Text != "", ct),
                 ThreadsCount = await db.Threads.CountAsync(t => t.UserId == userId, ct),
@@ -226,6 +229,27 @@ namespace CineAboutApp.Services.Controller
             };
 
             return response;
+        }
+
+        public async Task<UserActivityResponse?> GetActivityAsync(int userId, CancellationToken ct = default)
+        {
+            if (!identityService.IsAdmin())
+                throw new UnauthorizedAccessException("Only an administrator can see other users' statistics.");
+
+            if (!await db.MyAppUsers.AnyAsync(u => u.Id == userId && !u.IsDeleted, ct))
+                return null;
+
+            return new UserActivityResponse
+            {
+                UserId = userId,
+                RatedMoviesCount = await db.Reviews.CountAsync(r => r.UserId == userId, ct),
+                ReviewsCount = await db.Reviews.CountAsync(r => r.UserId == userId && r.Text != "", ct),
+                ThreadsCount = await db.Threads.CountAsync(t => t.UserId == userId, ct),
+                CommentsCount = await db.Comments.CountAsync(c => c.UserId == userId, ct),
+                CurrentStreak = await GetEffectiveStreakAsync(userId, ct),
+                FollowersCount = await FollowersOf(userId).CountAsync(ct),
+                FollowingCount = await FollowedBy(userId).CountAsync(ct)
+            };
         }
 
         private async Task<int> GetEffectiveStreakAsync(int userId, CancellationToken ct)
@@ -238,15 +262,15 @@ namespace CineAboutApp.Services.Controller
         {
             var profile = await db.UserProfiles.AsNoTracking().FirstOrDefaultAsync(p => p.UserId == userId && !p.User!.IsDeleted, ct);
             if (profile == null || !ProfileImages.IsSafeFileName(fileName) || ProfileImages.FileNameOf(profile.ProfileImageUrl) != fileName)
-                throw new NotFoundException("Slika", userId);
+                throw new NotFoundException("Image", userId);
 
             var isOwnerOrAdmin = identityService.GetCurrentUserId() == userId || identityService.IsAdmin();
             if (!isOwnerOrAdmin && !profile.IsProfilePublic)
-                throw new NotFoundException("Slika", userId);
+                throw new NotFoundException("Image", userId);
 
             var path = System.IO.Path.Combine(webRoot.WebRootPath, ProfileImages.Folder, fileName);
             if (!File.Exists(path))
-                throw new NotFoundException("Slika", userId);
+                throw new NotFoundException("Image", userId);
 
             return (path, ProfileImages.ContentTypeOf(fileName));
         }
@@ -264,8 +288,9 @@ namespace CineAboutApp.Services.Controller
                 : null;
 
             var query = db.MyAppUsers
+                .Followable()
                 .Include(u => u.UserProfile!).ThenInclude(p => p.City)
-                .Where(u => !u.IsDeleted);
+                .AsQueryable();
 
             if (IsSet(request.Username))
             {
@@ -308,5 +333,11 @@ namespace CineAboutApp.Services.Controller
         }
 
         private static bool IsSet(string? value) => value != null && value != "string";
+
+        private IQueryable<MyAppUser> FollowersOf(int userId) =>
+            db.Set<Follow>().Where(f => f.FollowingId == userId).Select(f => f.Follower).Followable();
+
+        private IQueryable<MyAppUser> FollowedBy(int userId) =>
+            db.Set<Follow>().Where(f => f.FollowerId == userId).Select(f => f.Following).Followable();
     }
 }

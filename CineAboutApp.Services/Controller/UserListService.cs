@@ -4,6 +4,7 @@ using CineAboutApp.Model;
 using CineAboutApp.Models.Requests;
 using CineAboutApp.Models.Responses;
 using CineAboutApp.Services.Database;
+using CineAboutApp.Services.General;
 using Microsoft.EntityFrameworkCore;
 
 namespace CineAboutApp.Services.Controller
@@ -18,6 +19,11 @@ namespace CineAboutApp.Services.Controller
         public async Task<List<UserListSummaryResponse>> GetListsAsync(int? userId, CancellationToken cancellationToken = default)
         {
             var uid = userId ?? identity.GetCurrentUserId();
+            if (!await ProfilePrivacy.CanViewAsync(db, identity, uid, cancellationToken))
+            {
+                throw new NotFoundException(ProfilePrivacy.Refusal);
+            }
+
             var admin = identity.IsAdmin();
             return await Visible()
                 .Where(l => l.UserId == uid)
@@ -48,7 +54,7 @@ namespace CineAboutApp.Services.Controller
                     CreatedAt = l.CreatedAt,
                 })
                 .FirstOrDefaultAsync(cancellationToken);
-            if (list == null)
+            if (list == null || !await ProfilePrivacy.CanViewAsync(db, identity, list.UserId, cancellationToken))
             {
                 return null;
             }
@@ -63,10 +69,14 @@ namespace CineAboutApp.Services.Controller
                     PosterUrl = i.Movie.PosterUrl,
                     ReleaseYear = i.Movie.ReleaseYear,
                     Type = i.Movie.Type,
-                    AverageRating = i.Movie.Reviews.Where(r => r.Status == Models.Enums.ReviewStatus.Active).Select(r => (double?)r.Rating).Average() ?? 0,
                     AddedAt = i.AddedAt
                 })
                 .ToListAsync(cancellationToken);
+            var ratings = await MovieStats.GetRatingsAsync(db, list.Items.Select(i => i.MovieId).ToList(), cancellationToken);
+            foreach (var item in list.Items)
+            {
+                item.AverageRating = ratings.GetValueOrDefault(item.MovieId).Average;
+            }
             list.ItemCount = list.Items.Count;
             list.PosterUrls = list.Items.Take(4).Select(i => i.PosterUrl).ToList();
             return list;
@@ -78,17 +88,17 @@ namespace CineAboutApp.Services.Controller
             var name = request.Name.Trim();
             if (name.Length == 0)
             {
-                throw new UserException("Naziv liste je obavezan.");
+                throw new FieldValidationException("name", "List name is required.");
             }
 
             if (await db.UserLists.CountAsync(l => l.UserId == userId, cancellationToken) >= MaxListsPerUser)
             {
-                throw new UserException($"Možete imati najviše {MaxListsPerUser} lista.");
+                throw new UserException($"You can have at most {MaxListsPerUser} lists.");
             }
 
             if (await db.UserLists.AnyAsync(l => l.UserId == userId && l.Name == name, cancellationToken))
             {
-                throw new UserException($"Lista '{name}' već postoji.");
+                throw new FieldValidationException("name", $"List '{name}' already exists.");
             }
 
             var list = new UserList { UserId = userId, Name = name };
@@ -100,7 +110,7 @@ namespace CineAboutApp.Services.Controller
         private async Task<UserList> OwnedAsync(int id, CancellationToken cancellationToken)
         {
             var list = await db.UserLists.FirstOrDefaultAsync(l => l.Id == id, cancellationToken)
-                ?? throw new NotFoundException("Lista", id);
+                ?? throw new NotFoundException("List", id);
             if (list.UserId != identity.GetCurrentUserId())
             {
                 throw new UnauthorizedAccessException("Možete mijenjati samo vlastite liste.");
@@ -115,12 +125,12 @@ namespace CineAboutApp.Services.Controller
             var name = request.Name.Trim();
             if (name.Length == 0)
             {
-                throw new UserException("Naziv liste je obavezan.");
+                throw new FieldValidationException("name", "List name is required.");
             }
 
             if (await db.UserLists.AnyAsync(l => l.UserId == list.UserId && l.Name == name && l.Id != id, cancellationToken))
             {
-                throw new UserException($"Lista '{name}' već postoji.");
+                throw new FieldValidationException("name", $"List '{name}' already exists.");
             }
 
             list.Name = name;
@@ -153,13 +163,13 @@ namespace CineAboutApp.Services.Controller
         {
             var list = await OwnedAsync(id, cancellationToken);
             var movie = await db.Movies.AsNoTracking().FirstOrDefaultAsync(m => m.Id == movieId && (m.IsVisible || identity.IsAdmin()), cancellationToken)
-                ?? throw new NotFoundException("Film", movieId);
+                ?? throw new NotFoundException("Movie", movieId);
 
             if (!await db.UserListItems.AnyAsync(i => i.UserListId == id && i.MovieId == movie.Id, cancellationToken))
             {
                 if (await db.UserListItems.CountAsync(i => i.UserListId == id, cancellationToken) >= MaxItemsPerList)
                 {
-                    throw new UserException($"Lista može imati najviše {MaxItemsPerList} naslova.");
+                    throw new UserException($"A list can have at most {MaxItemsPerList} titles.");
                 }
 
                 db.UserListItems.Add(new UserListItem { UserListId = list.Id, MovieId = movie.Id });
@@ -170,6 +180,10 @@ namespace CineAboutApp.Services.Controller
                 catch (DbUpdateException)
                 {
                     db.ChangeTracker.Clear();
+                    if (!await db.UserListItems.AnyAsync(i => i.UserListId == id && i.MovieId == movie.Id, cancellationToken))
+                    {
+                        throw new BusinessException("The title was not added to the list. Try again.");
+                    }
                 }
             }
 

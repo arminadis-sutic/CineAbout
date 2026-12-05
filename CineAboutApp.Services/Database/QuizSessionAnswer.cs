@@ -13,5 +13,8 @@
         public string SelectedOption { get; set; } = string.Empty;
         public bool IsCorrect { get; set; }
         public double ResponseSeconds { get; set; }
+        public DateTime? StartedAt { get; set; }
+        public DateTime? DeadlineAt { get; set; }
+        public DateTime? AnsweredAt { get; set; }
     }
 }

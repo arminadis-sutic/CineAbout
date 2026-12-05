@@ -82,7 +82,7 @@ namespace CineAboutApp.Services.Controller
             var validationResult = await validator.ValidateAsync(request, cancellationToken);
             if (!validationResult.IsValid)
             {
-                throw new UserException(validationResult.ToString("~"));
+                throw validationResult.ToFieldException();
             }
             if (!string.IsNullOrEmpty(request.Password))
             {
@@ -205,7 +205,12 @@ namespace CineAboutApp.Services.Controller
 
             if (user.IsDeleted)
             {
-                throw new UserException("Obrisani nalog se ne može aktivirati ni deaktivirati.");
+                throw new UserException("A deleted account cannot be activated or deactivated.");
+            }
+
+            if (user.IsActive)
+            {
+                await EnsureAnotherActiveAdminAsync(user.Id, LastAdminDeactivation, cancellationToken);
             }
 
             user.IsActive = !user.IsActive;
@@ -401,18 +406,32 @@ namespace CineAboutApp.Services.Controller
                 {
                     if (string.IsNullOrEmpty(request.CurrentPassword))
                     {
-                        throw new UserException("Unesite trenutnu lozinku da biste promijenili lozinku.");
+                        throw new FieldValidationException("currentPassword", "Enter your current password to change your password.");
                     }
 
                     if (!passwordHasher.Verify(user.PasswordHash, request.CurrentPassword, user.PasswordSalt))
                     {
-                        throw new UserException("Trenutna lozinka nije ispravna. Molimo potvrdite vaš identitet.");
+                        throw new FieldValidationException("currentPassword", "The current password is incorrect. Please confirm your identity.");
                     }
                 }
 
                 if (!isAdmin)
                 {
                     request.IsActive = user.IsActive;
+                }
+
+                if (isAdmin && user.IsActive)
+                {
+                    if (!request.IsActive)
+                    {
+                        await EnsureAnotherActiveAdminAsync(user.Id, LastAdminDeactivation, cancellationToken);
+                    }
+
+                    if (request.RoleIds != null
+                        && !await db.Roles.AnyAsync(r => r.Name == AppRoles.Admin && request.RoleIds.Contains(r.Id), cancellationToken))
+                    {
+                        await EnsureAnotherActiveAdminAsync(user.Id, LastAdminRoleRemoval, cancellationToken);
+                    }
                 }
 
                 var wasActive = user.IsActive;
@@ -422,25 +441,26 @@ namespace CineAboutApp.Services.Controller
                 await BeforeCreate(user, request, id, isAdmin, cancellationToken);
                 MapUpdateToEntity(request, user);
 
-                if (isAdmin)
+                if (isAdmin && request.RoleIds != null)
                 {
-                    var existingRoles = await db.UserRoles.Where(ur => ur.UserId == user.Id).ToListAsync(cancellationToken);
-                    var existingRoleIds = existingRoles.Select(ur => ur.RoleId).ToList();
-                    
-                    request.RoleIds ??= new List<int>();
-                    var rolesToRemove = existingRoles.Where(ur => !request.RoleIds.Contains(ur.RoleId)).ToList();
-                    foreach (var ur in rolesToRemove)
+                    var requestedRoleIds = request.RoleIds.Distinct().ToList();
+                    var activeRoleIds = await db.UserRoles
+                        .Where(ur => ur.UserId == user.Id && ur.IsActive)
+                        .Select(ur => ur.RoleId)
+                        .ToListAsync(cancellationToken);
+
+                    var rolesToRemove = activeRoleIds.Where(roleId => !requestedRoleIds.Contains(roleId)).ToList();
+                    foreach (var roleId in rolesToRemove)
                     {
-                        await rs.RemoveFromRole(user.Id, ur.RoleId);
+                        await rs.RemoveFromRole(user.Id, roleId);
                     }
-                    rolesChanged = rolesToRemove.Count > 0;
-                    
-                    var rolesToAdd = request.RoleIds.Where(roleId => !existingRoleIds.Contains(roleId)).ToList();
+
+                    var rolesToAdd = requestedRoleIds.Where(roleId => !activeRoleIds.Contains(roleId)).ToList();
                     foreach (var roleId in rolesToAdd)
                     {
                         await rs.AddToRole(user.Id, roleId);
                     }
-                    rolesChanged |= rolesToAdd.Count > 0;
+                    rolesChanged = rolesToRemove.Count > 0 || rolesToAdd.Count > 0;
                 }
 
                 var sessionsRevoked = passwordChanged || rolesChanged || (wasActive && !user.IsActive);
@@ -485,7 +505,7 @@ namespace CineAboutApp.Services.Controller
         {
             if (!Regex.IsMatch(request, "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$"))
             {
-                throw new UserException("Invalid email format");
+                throw new FieldValidationException("email", "Invalid email format");
             }
 
             var user = await db.MyAppUsers.SingleOrDefaultAsync(u => u.Email == request && u.IsActive && !u.IsDeleted, cancellationToken);
@@ -547,14 +567,14 @@ namespace CineAboutApp.Services.Controller
         {
             if (!Regex.IsMatch(request.Password ?? string.Empty, @"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^\da-zA-Z]).{8,100}$"))
             {
-                throw new UserException("Lozinka mora imati 8-100 karaktera, uključujući veliko slovo, malo slovo, broj i specijalni znak (npr. Lozinka123!).");
+                throw new FieldValidationException("password", "Lozinka mora imati 8-100 karaktera, uključujući veliko slovo, malo slovo, broj i specijalni znak (npr. Lozinka123!).");
             }
 
             var token = request.ResetToken?.Trim() ?? string.Empty;
             var match = ResetTokenFormat.Match(token);
             if (!match.Success)
             {
-                throw new UserException(ResetRejected);
+                throw new FieldValidationException("resetToken", ResetRejected);
             }
             var userId = int.Parse(match.Groups["uid"].Value);
             var hashed = HashResetToken(userId, token);
@@ -565,18 +585,18 @@ namespace CineAboutApp.Services.Controller
                 .SingleOrDefaultAsync(t => t.MyAppUserId == userId && t.ResetToken == hashed && t.ExpiryTime > DateTime.UtcNow, cancellationToken);
             if (row?.MyAppUser is not { IsActive: true, IsDeleted: false } user)
             {
-                throw new UserException(ResetRejected);
+                throw new FieldValidationException("resetToken", ResetRejected);
             }
 
             var claimed = await db.MyResetTokens.Where(t => t.Id == row.Id).ExecuteDeleteAsync(cancellationToken);
             if (claimed == 0)
             {
-                throw new UserException(ResetRejected);
+                throw new FieldValidationException("resetToken", ResetRejected);
             }
 
             if (passwordHasher.Verify(user.PasswordHash, request.Password!, user.PasswordSalt))
             {
-                throw new UserException("Password can't be the same as before!");
+                throw new FieldValidationException("password", "Password can't be the same as before!");
             }
 
             var (pass, salt) = passwordHasher.Hash(request.Password!);
@@ -594,6 +614,26 @@ namespace CineAboutApp.Services.Controller
         }
 
         private const string DeletedUserName = "Deleted User";
+        private const string LastAdminDeactivation = "The last active administrator cannot be deactivated.";
+        private const string LastAdminRoleRemoval = "The administrator role cannot be removed from the last active administrator.";
+
+        private async Task EnsureAnotherActiveAdminAsync(int userId, string refusal, CancellationToken cancellationToken)
+        {
+            var isAdminUser = await db.UserRoles.AnyAsync(
+                ur => ur.UserId == userId && ur.IsActive && ur.Role!.Name == AppRoles.Admin, cancellationToken);
+            if (!isAdminUser)
+            {
+                return;
+            }
+
+            var otherActiveAdmins = await db.UserRoles.CountAsync(
+                ur => ur.UserId != userId && ur.IsActive && ur.Role!.Name == AppRoles.Admin && ur.User!.IsActive && !ur.User.IsDeleted,
+                cancellationToken);
+            if (otherActiveAdmins == 0)
+            {
+                throw new UserException(refusal);
+            }
+        }
 
         public override async Task<bool> DeleteAsync(int id, CancellationToken cancellationToken = default)
         {
@@ -608,18 +648,7 @@ namespace CineAboutApp.Services.Controller
                 throw new UserException("Ne možete obrisati vlastiti nalog.");
             }
 
-            var isAdminUser = await db.UserRoles.AnyAsync(
-                ur => ur.UserId == id && ur.IsActive && ur.Role!.Name == AppRoles.Admin, cancellationToken);
-            if (isAdminUser)
-            {
-                var otherActiveAdmins = await db.UserRoles.CountAsync(
-                    ur => ur.UserId != id && ur.IsActive && ur.Role!.Name == AppRoles.Admin && ur.User!.IsActive && !ur.User.IsDeleted,
-                    cancellationToken);
-                if (otherActiveAdmins == 0)
-                {
-                    throw new UserException("Posljednji administrator se ne može obrisati.");
-                }
-            }
+            await EnsureAnotherActiveAdminAsync(id, "Posljednji administrator se ne može obrisati.", cancellationToken);
 
             var originalUsername = user.Username;
             var originalEmail = user.Email;

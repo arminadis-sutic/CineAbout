@@ -56,6 +56,7 @@ class _FollowButtonState extends State<_FollowButton> {
   @override
   Widget build(BuildContext context) {
     final followed = widget.profile.isFollowed;
+    if (!followed && !widget.profile.canBeFollowed) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: followed

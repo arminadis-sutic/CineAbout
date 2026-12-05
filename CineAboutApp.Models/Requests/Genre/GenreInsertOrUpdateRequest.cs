@@ -4,8 +4,8 @@ namespace CineAboutApp.Models.Requests.Genre
 {
     public class GenreInsertOrUpdateRequest
     {
-        [Required(ErrorMessage = "Naziv žanra je obavezan.")]
-        [StringLength(200, ErrorMessage = "Naziv žanra može imati najviše 200 znakova.")]
+        [Required(ErrorMessage = "Genre name is required.")]
+        [StringLength(200, ErrorMessage = "Genre name must not exceed 200 characters.")]
         public required string Name { get; set; }
     }
 }

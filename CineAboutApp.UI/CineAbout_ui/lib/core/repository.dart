@@ -36,7 +36,7 @@ class Repository {
           AppUser.new);
 
   Future<UserActivity> userActivity(int id) async =>
-      UserActivity((await api.get('UserProfile/$id')) as Map<String, dynamic>);
+      UserActivity((await api.get('UserProfile/$id/activity')) as Map<String, dynamic>);
 
   Future<List<RoleInfo>> roles() async {
     final data = await api.get('Role', query: {'PageSize': 100});
@@ -59,12 +59,13 @@ class Repository {
       });
 
   Future<Paged<MovieSummary>> movies(
-          {String? search, String? type, int? genreId, int page = 1, int pageSize = 15}) async =>
+          {String? search, String? type, int? genreId, int? releaseYear, int page = 1, int pageSize = 15}) async =>
       Paged.fromJson(
           await api.get('Movie', query: {
             'NameFTS': search,
             'Type': type,
             'GenreId': genreId,
+            'ReleaseYear': releaseYear,
             'PageNumber': page,
             'PageSize': pageSize,
           }),
@@ -165,9 +166,10 @@ class Repository {
   Future<void> deleteComment(int id) => api.delete('Comment/$id');
 
   Future<Paged<ContentReport>> reports(
-          {String? status, String? targetType, int page = 1, int pageSize = 15}) async =>
+          {String? search, String? status, String? targetType, int page = 1, int pageSize = 15}) async =>
       Paged.fromJson(
           await api.get('Report', query: {
+            'NameFTS': search,
             'Status': status,
             'TargetType': targetType,
             'PageNumber': page,

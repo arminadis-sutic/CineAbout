@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/auth_state.dart';
+import '../../core/form_errors.dart';
 import '../../core/models.dart';
 import '../../core/repository.dart';
 import '../../core/theme.dart';
@@ -22,6 +23,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
   Future<void> Function()? _reload;
   final _comment = TextEditingController();
   bool _sending = false;
+  final _commentErrors = FormErrors(['content']);
   bool _showSpoiler = false;
 
   @override
@@ -34,8 +36,19 @@ class _ThreadScreenState extends State<ThreadScreen> {
     final text = _comment.text.trim();
     if (text.isEmpty) return;
     final repo = context.read<Repository>();
-    setState(() => _sending = true);
-    final ok = await runAction(context, () => repo.addComment(widget.threadId, text));
+    setState(() {
+      _sending = true;
+      _commentErrors.clear();
+    });
+    var ok = false;
+    try {
+      await repo.addComment(widget.threadId, text);
+      ok = true;
+    } catch (e) {
+      if (!mounted) return;
+      final general = _commentErrors.take(e);
+      if (general != null) showMessage(context, general, error: true);
+    }
     if (!mounted) return;
     setState(() => _sending = false);
     if (ok) {
@@ -170,7 +183,13 @@ class _ThreadScreenState extends State<ThreadScreen> {
                         controller: _comment,
                         maxLength: 2000,
                         buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
-                        decoration: const InputDecoration(hintText: 'Add a comment…'),
+                        decoration: InputDecoration(
+                            hintText: 'Add a comment…',
+                            errorText: _commentErrors['content'],
+                            errorMaxLines: 3),
+                        onChanged: (_) {
+                          if (_commentErrors['content'] != null) setState(() => _commentErrors.remove('content'));
+                        },
                         onSubmitted: (_) => _send(),
                       ),
                     ),

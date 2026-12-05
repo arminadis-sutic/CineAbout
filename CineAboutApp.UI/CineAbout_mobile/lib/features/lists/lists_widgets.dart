@@ -3,20 +3,25 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/auth_state.dart';
+import '../../core/form_errors.dart';
 import '../../core/models.dart';
 import '../../core/repository.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../movie/movie_cards.dart';
 
-Future<String?> askListName(BuildContext context, {String title = 'New list', String initial = ''}) {
-  return showDialog<String>(context: context, builder: (_) => _NameDialog(title: title, initial: initial));
+Future<bool> askListName(BuildContext context,
+    {required Future<void> Function(String name) save, String title = 'New list', String initial = ''}) async {
+  final saved = await showDialog<bool>(
+      context: context, builder: (_) => _NameDialog(title: title, initial: initial, save: save));
+  return saved == true;
 }
 
 class _NameDialog extends StatefulWidget {
-  const _NameDialog({required this.title, required this.initial});
+  const _NameDialog({required this.title, required this.initial, required this.save});
 
   final String title, initial;
+  final Future<void> Function(String name) save;
 
   @override
   State<_NameDialog> createState() => _NameDialogState();
@@ -25,11 +30,26 @@ class _NameDialog extends StatefulWidget {
 class _NameDialogState extends State<_NameDialog> {
   late final _controller = TextEditingController(text: widget.initial);
   final _form = GlobalKey<FormState>();
+  final _errors = FormErrors(['name']);
+  bool _busy = false;
 
   @override
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  Future<void> _submit() async {
+    _errors.clear();
+    if (!_form.currentState!.validate()) return;
+    setState(() => _busy = true);
+    final ok = await submitForm(context, _form, _errors, () => widget.save(_controller.text.trim()));
+    if (!mounted) return;
+    if (ok) {
+      Navigator.pop(context, true);
+    } else {
+      setState(() => _busy = false);
+    }
   }
 
   @override
@@ -38,22 +58,18 @@ class _NameDialogState extends State<_NameDialog> {
       title: Text(widget.title),
       content: Form(
         key: _form,
+        autovalidateMode: _errors.autovalidateMode,
         child: TextFormField(
           controller: _controller,
           autofocus: true,
           maxLength: 100,
           decoration: const InputDecoration(labelText: 'List name'),
-          validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter a name' : null,
+          validator: _errors.check('name', (v) => (v == null || v.trim().isEmpty) ? 'Enter a name' : null),
         ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        TextButton(
-          onPressed: () {
-            if (_form.currentState!.validate()) Navigator.pop(context, _controller.text.trim());
-          },
-          child: const Text('Save'),
-        ),
+        TextButton(onPressed: _busy ? null : _submit, child: const Text('Save')),
       ],
     );
   }
@@ -90,10 +106,10 @@ class _UserListsTabState extends State<UserListsTab> {
   }
 
   Future<void> _create() async {
-    final name = await askListName(context);
-    if (name == null || !mounted) return;
     final repo = context.read<Repository>();
-    await runAction(context, () => repo.createList(name), success: 'List created.');
+    if (await askListName(context, save: (name) => repo.createList(name)) && mounted) {
+      showMessage(context, 'List created.');
+    }
   }
 
   @override
@@ -160,11 +176,11 @@ class _ListDetailScreenState extends State<ListDetailScreen> {
         tooltip: 'Rename',
         icon: const Icon(Icons.edit_outlined),
         onPressed: () async {
-          final name = await askListName(context, title: 'Rename list', initial: list.name);
-          if (name == null || !context.mounted) return;
-          if (await runAction(context, () => repo.renameList(list.id, name), success: 'List renamed.')) {
-            setState(() => _version++);
-          }
+          final renamed = await askListName(context,
+              title: 'Rename list', initial: list.name, save: (name) => repo.renameList(list.id, name));
+          if (!renamed || !context.mounted) return;
+          showMessage(context, 'List renamed.');
+          setState(() => _version++);
         },
       ),
       IconButton(
@@ -260,12 +276,12 @@ class _AddToListSheetState extends State<_AddToListSheet> {
   }
 
   Future<void> _createAndAdd() async {
-    final name = await askListName(context);
-    if (name == null || !mounted) return;
-    final ok = await runAction(context, () async {
-      final created = await widget.repo.createList(name);
-      await widget.repo.addToList(created.id, widget.movieId);
-    }, success: 'Added to "$name".');
+    UserListSummary? created;
+    final saved = await askListName(context, save: (name) async => created = await widget.repo.createList(name));
+    if (!saved || !mounted) return;
+    final list = created!;
+    final ok = await runAction(context, () => widget.repo.addToList(list.id, widget.movieId),
+        success: 'Added to "${list.name}".');
     if (ok && mounted) Navigator.pop(context);
   }
 

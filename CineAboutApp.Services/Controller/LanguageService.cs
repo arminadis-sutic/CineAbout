@@ -26,14 +26,14 @@ namespace CineAboutApp.Services.Controller
 
         protected override async Task BeforeCreate(Language entity, LanguageInsertOrUpdateRequest request, CancellationToken cancellationToken = default)
         {
-            request.Name = ReferenceNameGuard.Normalize(request.Name, "Jezik");
+            request.Name = ReferenceNameGuard.Normalize(request.Name, "Language");
             await EnsureUniqueAsync(null, request.Name, cancellationToken);
             entity.Name = request.Name;
         }
 
         protected override async Task BeforeUpdate(Language entity, LanguageInsertOrUpdateRequest request, CancellationToken cancellationToken = default)
         {
-            request.Name = ReferenceNameGuard.Normalize(request.Name, "Jezik");
+            request.Name = ReferenceNameGuard.Normalize(request.Name, "Language");
             await EnsureUniqueAsync(entity.Id, request.Name, cancellationToken);
         }
 
@@ -41,7 +41,7 @@ namespace CineAboutApp.Services.Controller
         {
             if (await db.Languages.AnyAsync(l => l.Name == name && l.Id != ignoreId, cancellationToken))
             {
-                throw new UserException($"Jezik '{name}' već postoji.");
+                throw new FieldValidationException("name", $"Language '{name}' already exists.");
             }
         }
 

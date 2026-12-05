@@ -154,7 +154,11 @@ namespace CineAboutApp.Services.Database
             modelBuilder.Entity<CommentVote>().HasIndex(v => new { v.CommentId, v.UserId }).IsUnique();
             modelBuilder.Entity<WatchlistItem>().HasIndex(w => new { w.UserId, w.MovieId }).IsUnique();
             modelBuilder.Entity<SwipeHistory>().HasIndex(s => new { s.UserId, s.MovieId }).IsUnique();
-            modelBuilder.Entity<Reminder>().HasIndex(r => new { r.UserId, r.TmdbId }).IsUnique();
+            modelBuilder.Entity<Reminder>()
+                .HasIndex(r => new { r.UserId, r.TmdbId, r.MediaType, r.SeasonNumber, r.EpisodeNumber })
+                .IsUnique()
+                .HasFilter(null);
+            modelBuilder.Entity<Reminder>().Property(r => r.EpisodeTitle).HasMaxLength(200);
             modelBuilder.Entity<Tag>().HasIndex(t => t.Name).IsUnique();
 
             modelBuilder.Entity<Genre>().Property(g => g.Name).HasMaxLength(200);

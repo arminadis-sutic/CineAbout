@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/auth_state.dart';
+import '../../core/form_errors.dart';
 import '../../core/theme.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -15,6 +16,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _form = GlobalKey<FormState>();
   final _username = TextEditingController();
   final _password = TextEditingController();
+  final _errors = FormErrors(['username', 'password']);
   bool _busy = false;
   String? _error;
 
@@ -26,19 +28,16 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _submit() async {
+    _errors.clear();
     if (!_form.currentState!.validate()) return;
     final auth = context.read<AuthState>();
     setState(() {
       _busy = true;
       _error = null;
     });
-    try {
-      await auth.login(_username.text.trim(), _password.text);
-    } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    await submitForm(context, _form, _errors, () => auth.login(_username.text.trim(), _password.text),
+        onGeneralError: (message) => _error = message);
+    if (mounted) setState(() => _busy = false);
   }
 
   @override
@@ -52,6 +51,7 @@ class _LoginScreenState extends State<LoginScreen> {
               padding: const EdgeInsets.all(32),
               child: Form(
                 key: _form,
+                autovalidateMode: _errors.autovalidateMode,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -73,8 +73,8 @@ class _LoginScreenState extends State<LoginScreen> {
                       controller: _username,
                       autofocus: true,
                       decoration: const InputDecoration(labelText: 'Username'),
-                      validator: (v) =>
-                          (v == null || v.trim().isEmpty) ? 'Enter your username' : null,
+                      validator: _errors.check('username',
+                          (v) => (v == null || v.trim().isEmpty) ? 'Enter your username' : null),
                       onFieldSubmitted: (_) => _submit(),
                     ),
                     const SizedBox(height: 14),
@@ -82,7 +82,8 @@ class _LoginScreenState extends State<LoginScreen> {
                       controller: _password,
                       obscureText: true,
                       decoration: const InputDecoration(labelText: 'Password'),
-                      validator: (v) => (v == null || v.isEmpty) ? 'Enter your password' : null,
+                      validator: _errors.check(
+                          'password', (v) => (v == null || v.isEmpty) ? 'Enter your password' : null),
                       onFieldSubmitted: (_) => _submit(),
                     ),
                     if (_error != null) ...[

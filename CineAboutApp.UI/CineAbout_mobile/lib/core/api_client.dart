@@ -4,10 +4,53 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'config.dart';
 
 class ApiException implements Exception {
-  ApiException(this.message, {this.statusCode});
+  ApiException(this.message, {this.statusCode, this.fieldErrors = const {}, this.generalMessage});
+
+  factory ApiException.fromResponse(int status, dynamic data) {
+    final fields = <String, String>{};
+    final general = <String>[];
+    String? message;
+    if (data is Map) {
+      final errors = data['errors'];
+      if (errors is Map) {
+        errors.forEach((key, value) {
+          final text = value is List ? value.join(' ') : '$value';
+          final field = '$key'
+              .replaceFirst(RegExp(r'^\$\.?'), '')
+              .replaceAll(RegExp(r'\[\d*\]'), '')
+              .toLowerCase();
+          if (text.isEmpty || (field == 'request' && errors.length > 1)) return;
+          if (_generalKeys.contains(field)) {
+            general.add(text);
+          } else {
+            fields[field] = fields.containsKey(field) ? '${fields[field]} $text' : text;
+          }
+        });
+      }
+      if (general.isNotEmpty || fields.isNotEmpty) {
+        message = (general.isNotEmpty ? general : fields.values).join(' ');
+      } else {
+        message = data['message']?.toString() ?? data['detail']?.toString();
+      }
+    } else if (data is String && data.isNotEmpty && data.length < 300) {
+      message = data;
+    }
+    message ??= switch (status) {
+      401 => 'Your session has expired. Please sign in again.',
+      403 => 'You do not have permission to do that.',
+      404 => 'Not found.',
+      _ => 'Request failed ($status).',
+    };
+    return ApiException(message,
+        statusCode: status, fieldErrors: fields, generalMessage: general.isEmpty ? null : general.join(' '));
+  }
+
+  static const _generalKeys = {'', 'usererror', 'notfound', 'forbidden', 'servererror', 'request'};
 
   final String message;
   final int? statusCode;
+  final Map<String, String> fieldErrors;
+  final String? generalMessage;
 
   @override
   String toString() => message;
@@ -124,25 +167,7 @@ class ApiClient {
     if (status == null) {
       return ApiException('Cannot reach the server. Check your connection.');
     }
-    final data = e.response?.data;
-    String? message;
-    if (data is Map) {
-      final errors = data['errors'];
-      if (errors is Map && errors.isNotEmpty) {
-        final first = errors.values.first;
-        message = first is List && first.isNotEmpty ? first.first.toString() : first.toString();
-      }
-      message ??= data['message']?.toString() ?? data['detail']?.toString();
-    } else if (data is String && data.isNotEmpty && data.length < 300) {
-      message = data;
-    }
-    message ??= switch (status) {
-      401 => 'Your session has expired. Please sign in again.',
-      403 => 'You do not have permission to do that.',
-      404 => 'Not found.',
-      _ => 'Request failed ($status).',
-    };
-    return ApiException(message, statusCode: status);
+    return ApiException.fromResponse(status, e.response?.data);
   }
 
   Map<String, dynamic>? _clean(Map<String, dynamic>? query) {

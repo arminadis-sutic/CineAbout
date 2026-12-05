@@ -168,29 +168,29 @@ namespace CineAboutApp.Services.Controller
         {
             if (!await db.Languages.AnyAsync(l => l.Id == request.LanguageId, cancellationToken))
             {
-                throw new UserException("Odabrani jezik ne postoji.");
+                throw new FieldValidationException("languageId", "The selected language does not exist.");
             }
 
             if (!await db.Studios.AnyAsync(s => s.Id == request.StudioId, cancellationToken))
             {
-                throw new UserException("Odabrani studio ne postoji.");
+                throw new FieldValidationException("studioId", "The selected studio does not exist.");
             }
 
             var genreIds = request.GenreIds.Distinct().ToList();
             if (genreIds.Count > 0 && await db.Genres.CountAsync(g => genreIds.Contains(g.Id), cancellationToken) != genreIds.Count)
             {
-                throw new UserException("Neki od odabranih žanrova ne postoje.");
+                throw new FieldValidationException("genreIds", "Some of the selected genres do not exist.");
             }
 
             var personIds = request.Cast.Select(c => c.PersonId).Distinct().ToList();
             if (personIds.Count > 0 && await db.Persons.CountAsync(p => personIds.Contains(p.Id), cancellationToken) != personIds.Count)
             {
-                throw new UserException("Neke od odabranih osoba ne postoje.");
+                throw new FieldValidationException("cast", "Some of the selected people do not exist.");
             }
 
             if (request.Cast.GroupBy(c => c.PersonId).Any(g => g.Count() > 1))
             {
-                throw new UserException("Ista osoba je navedena više puta u ekipi.");
+                throw new FieldValidationException("cast", "The same person is listed more than once in the cast and crew.");
             }
         }
 

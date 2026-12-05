@@ -35,14 +35,14 @@ namespace CineAboutApp.Services.Controller
 
         protected override async Task BeforeCreate(Country entity, CountryInsertOrUpdateRequest request, CancellationToken cancellationToken = default)
         {
-            request.Name = ReferenceNameGuard.Normalize(request.Name, "Država");
+            request.Name = ReferenceNameGuard.Normalize(request.Name, "Country");
             await EnsureUniqueAsync(null, request.Name, cancellationToken);
             entity.Name = request.Name;
         }
 
         protected override async Task BeforeUpdate(Country entity, CountryInsertOrUpdateRequest request, CancellationToken cancellationToken = default)
         {
-            request.Name = ReferenceNameGuard.Normalize(request.Name, "Država");
+            request.Name = ReferenceNameGuard.Normalize(request.Name, "Country");
             await EnsureUniqueAsync(entity.Id, request.Name, cancellationToken);
         }
 
@@ -50,7 +50,7 @@ namespace CineAboutApp.Services.Controller
         {
             if (await db.Countries.AnyAsync(c => c.Name == name && c.Id != ignoreId, cancellationToken))
             {
-                throw new UserException($"Država '{name}' već postoji.");
+                throw new FieldValidationException("name", $"Country '{name}' already exists.");
             }
         }
     }

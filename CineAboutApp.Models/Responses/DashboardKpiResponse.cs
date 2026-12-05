@@ -13,6 +13,8 @@
         public int ReviewsTrendPercent { get; set; }
         public int ThreadsTrendPercent { get; set; }
         public int QuizSessionsTrendPercent { get; set; }
+        public int NewUsersTrendPercent { get; set; }
+        public int MoviesTrendPercent { get; set; }
 
         public DateTime LastUpdated { get; set; }
     }

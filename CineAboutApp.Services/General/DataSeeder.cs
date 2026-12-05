@@ -42,6 +42,8 @@ namespace CineAboutApp.Services.General
                 () => DemoDataCorrections.AlignStreaksWithSessionsAsync(db, cancellationToken), cancellationToken);
             await RunOnceAsync(db, DemoDataCorrections.DemoListsKey,
                 () => DemoDataCorrections.AddDemoListsAsync(db, cancellationToken), cancellationToken);
+            await RunOnceAsync(db, AuditSensitiveData.CleanupSeedKey,
+                () => AuditSensitiveData.RemoveStoredPasswordFieldsAsync(db, cancellationToken), cancellationToken);
         }
 
         private static async Task RunOnceAsync(ApplicationDbContext db, string key, Func<Task> work, CancellationToken cancellationToken)
@@ -320,6 +322,7 @@ namespace CineAboutApp.Services.General
                         Synopsis = $"{d.Title} je filmska priča sa vrhunskom glumačkom ekipom i nezaboravnom pričom.",
                         PosterUrl = $"/media/posters/{Slug(d.Title)}.png",
                         IsVisible = true,
+                        CreatedAt = DateTime.UtcNow.Date.AddDays(-60 + i),
                         LanguageId = languages[d.Language].Id,
                         StudioId = studios[d.Studio].Id,
                     });

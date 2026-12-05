@@ -64,7 +64,7 @@ namespace CineAboutApp.Services.Controller
             var userId = identity.GetCurrentUserId();
 
             if (!await db.Movies.AnyAsync(m => m.Id == movieId && m.IsVisible, cancellationToken))
-                throw new NotFoundException("Film", movieId);
+                throw new NotFoundException("Movie", movieId);
 
             var item = await db.WatchlistItems.FirstOrDefaultAsync(w => w.UserId == userId && w.MovieId == movieId, cancellationToken);
             if (item == null)
@@ -108,16 +108,8 @@ namespace CineAboutApp.Services.Controller
 
         private async Task EnsureCanViewAsync(int userId, CancellationToken ct)
         {
-            if (identity.IsAdmin() || identity.GetCurrentUserIdNullable() == userId)
-                return;
-
-            var isPublic = await db.UserProfiles.AsNoTracking()
-                .Where(p => p.UserId == userId)
-                .Select(p => (bool?)p.IsProfilePublic)
-                .FirstOrDefaultAsync(ct);
-
-            if (isPublic != true)
-                throw new NotFoundException("Profil nije pronađen ili je privatan.");
+            if (!await ProfilePrivacy.CanViewAsync(db, identity, userId, ct))
+                throw new NotFoundException(ProfilePrivacy.Refusal);
         }
     }
 }

@@ -1,6 +1,7 @@
 using CineAboutApp.Models.Responses;
 using CineAboutApp.Models.SearchObjects;
 using CineAboutApp.Services.Database;
+using CineAboutApp.Services.General;
 using Microsoft.EntityFrameworkCore;
 
 namespace CineAboutApp.Services.Controller
@@ -58,6 +59,11 @@ namespace CineAboutApp.Services.Controller
                     PerformedAt = x.PerformedAt
                 })
                 .ToListAsync(cancellationToken);
+
+            foreach (var item in items)
+            {
+                (item.OldValuesJson, item.NewValuesJson) = AuditSensitiveData.Sanitize(item.Action, item.OldValuesJson, item.NewValuesJson);
+            }
 
             return new MyPagedList<AuditLogResponse>(items, totalCount, pageNumber, pageSize);
         }

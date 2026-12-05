@@ -50,7 +50,7 @@ namespace CineAboutApp.Services.Controller
         {
             if (!await db.QuizCategories.AnyAsync(c => c.Id == request.CategoryId, cancellationToken))
             {
-                throw new UserException("Odabrana kategorija ne postoji.");
+                throw new FieldValidationException("categoryId", "The selected category does not exist.");
             }
         }
 

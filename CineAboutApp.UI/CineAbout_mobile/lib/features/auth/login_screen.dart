@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/auth_state.dart';
+import '../../core/form_errors.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 
@@ -55,6 +56,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _form = GlobalKey<FormState>();
   final _username = TextEditingController();
   final _password = TextEditingController();
+  final _errors = FormErrors(['username', 'password']);
   bool _busy = false;
   bool _hide = true;
   String? _error;
@@ -67,35 +69,38 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _submit() async {
+    _errors.clear();
     if (!validateForm(context, _form, message: 'Enter your username and password.')) return;
     final auth = context.read<AuthState>();
     setState(() {
       _busy = true;
       _error = null;
     });
-    try {
-      await auth.login(_username.text.trim(), _password.text);
-    } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    await submitForm(context, _form, _errors, () => auth.login(_username.text.trim(), _password.text),
+        onGeneralError: (message) => _error = message);
+    if (mounted) setState(() => _busy = false);
   }
 
   @override
   Widget build(BuildContext context) {
+    final notice = context.watch<AuthState>().notice;
     return AuthScaffold(
       title: 'Welcome back',
       children: [
+        if (notice != null) ...[
+          _Notice(notice),
+          const SizedBox(height: 16),
+        ],
         Form(
           key: _form,
+          autovalidateMode: _errors.autovalidateMode,
           child: Column(children: [
             TextFormField(
               controller: _username,
               textInputAction: TextInputAction.next,
               autocorrect: false,
               decoration: const InputDecoration(labelText: 'Username'),
-              validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter your username' : null,
+              validator: _errors.check('username', (v) => (v == null || v.trim().isEmpty) ? 'Enter your username' : null),
             ),
             const SizedBox(height: 14),
             TextFormField(
@@ -108,7 +113,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   onPressed: () => setState(() => _hide = !_hide),
                 ),
               ),
-              validator: (v) => (v == null || v.isEmpty) ? 'Enter your password' : null,
+              validator: _errors.check('password', (v) => (v == null || v.isEmpty) ? 'Enter your password' : null),
               onFieldSubmitted: (_) => _submit(),
             ),
           ]),
@@ -137,6 +142,29 @@ class _LoginScreenState extends State<LoginScreen> {
           child: const Text('Create an account', style: TextStyle(color: AppColors.red)),
         ),
       ],
+    );
+  }
+}
+
+class _Notice extends StatelessWidget {
+  const _Notice(this.message);
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceHigh,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Icon(Icons.info_outline, size: 18, color: AppColors.gold),
+        const SizedBox(width: 10),
+        Expanded(child: Text(message, style: const TextStyle(fontSize: 13))),
+      ]),
     );
   }
 }

@@ -5,6 +5,7 @@ using CineAboutApp.Models.Enums;
 using CineAboutApp.Models.Responses;
 using CineAboutApp.Models.SearchObjects;
 using CineAboutApp.Services.Database;
+using CineAboutApp.Services.General;
 using Microsoft.EntityFrameworkCore;
 
 namespace CineAboutApp.Services.Controller
@@ -17,13 +18,13 @@ namespace CineAboutApp.Services.Controller
         {
             var currentUserId = identity.GetCurrentUserId();
             if (currentUserId == userId)
-                throw new BusinessException("Ne možete pratiti sami sebe.");
+                throw new BusinessException("You cannot follow yourself.");
 
-            if (!await db.MyAppUsers.AnyAsync(u => u.Id == userId && u.IsActive && !u.IsDeleted, cancellationToken))
-                throw new NotFoundException("Korisnik", userId);
+            if (!await db.MyAppUsers.Followable().AnyAsync(u => u.Id == userId, cancellationToken))
+                throw new NotFoundException("User", userId);
 
             if (await db.Follows.AnyAsync(f => f.FollowerId == currentUserId && f.FollowingId == userId, cancellationToken))
-                throw new BusinessException("Već pratite ovog korisnika.");
+                throw new BusinessException("You already follow this user.");
 
             db.Follows.Add(new Follow { FollowerId = currentUserId, FollowingId = userId, CreatedAt = DateTime.UtcNow });
             await db.SaveChangesAsync(cancellationToken);
@@ -33,8 +34,8 @@ namespace CineAboutApp.Services.Controller
 
             await notifier.NotifyAsync(
                 [userId],
-                "Novi pratilac",
-                $"{username} vas sada prati.",
+                "New follower",
+                $"{username} is now following you.",
                 new Dictionary<string, string> { ["type"] = "follow", ["userId"] = currentUserId.ToString() },
                 cancellationToken);
         }
@@ -47,7 +48,7 @@ namespace CineAboutApp.Services.Controller
                 .ExecuteDeleteAsync(cancellationToken);
 
             if (removed == 0)
-                throw new BusinessException("Ne pratite ovog korisnika.");
+                throw new BusinessException("You do not follow this user.");
         }
 
         public Task<MyPagedList<FollowUserResponse>> GetFollowersAsync(int userId, BaseSearchObject search, CancellationToken cancellationToken = default)
@@ -59,6 +60,8 @@ namespace CineAboutApp.Services.Controller
         private async Task<MyPagedList<FollowUserResponse>> GetUsersAsync(
             IQueryable<MyAppUser> users, BaseSearchObject search, CancellationToken ct)
         {
+            users = users.Followable();
+
             if (!string.IsNullOrWhiteSpace(search.NameFTS))
             {
                 var term = search.NameFTS.Trim().ToLower();
@@ -100,10 +103,13 @@ namespace CineAboutApp.Services.Controller
         public async Task<MyPagedList<FeedItemResponse>> GetFeedAsync(BaseSearchObject search, CancellationToken cancellationToken = default)
         {
             var currentUserId = identity.GetCurrentUserId();
-            var followedIds = db.Follows.Where(f => f.FollowerId == currentUserId).Select(f => f.FollowingId);
+            var followedIds = db.MyAppUsers.Followable()
+                .Where(u => db.Follows.Any(f => f.FollowerId == currentUserId && f.FollowingId == u.Id))
+                .Select(u => u.Id);
 
             var reviews = await db.Reviews.AsNoTracking()
-                .Where(r => followedIds.Contains(r.UserId) && r.Status == ReviewStatus.Active && r.User.IsActive)
+                .Visible()
+                .Where(r => followedIds.Contains(r.UserId))
                 .OrderByDescending(r => r.CreatedAt)
                 .Take(FeedSourceLimit)
                 .Select(r => new FeedItemResponse
@@ -140,8 +146,11 @@ namespace CineAboutApp.Services.Controller
                 })
                 .ToListAsync(cancellationToken);
 
+            var seesPrivate = identity.IsAdmin();
+
             var lists = await db.WatchlistItems.AsNoTracking()
                 .Where(w => followedIds.Contains(w.UserId) && w.Movie.IsVisible)
+                .Where(w => seesPrivate || (w.User.UserProfile != null && w.User.UserProfile.IsProfilePublic))
                 .OrderByDescending(w => w.AddedAt)
                 .Take(FeedSourceLimit)
                 .Select(w => new FeedItemResponse
@@ -158,7 +167,8 @@ namespace CineAboutApp.Services.Controller
                 .ToListAsync(cancellationToken);
 
             var createdLists = await db.UserLists.AsNoTracking()
-                .Where(l => followedIds.Contains(l.UserId) && l.User.IsActive && !l.User.IsDeleted && l.Items.Any(i => i.Movie.IsVisible))
+                .Where(l => followedIds.Contains(l.UserId) && l.Items.Any(i => i.Movie.IsVisible))
+                .Where(l => seesPrivate || (l.User.UserProfile != null && l.User.UserProfile.IsProfilePublic))
                 .OrderByDescending(l => l.CreatedAt)
                 .Take(FeedSourceLimit)
                 .Select(l => new FeedItemResponse

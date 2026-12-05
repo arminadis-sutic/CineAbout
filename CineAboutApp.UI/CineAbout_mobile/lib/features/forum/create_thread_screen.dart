@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/form_errors.dart';
 import '../../core/models.dart';
 import '../../core/repository.dart';
 import '../../core/theme.dart';
@@ -22,6 +23,7 @@ class _CreateThreadScreenState extends State<CreateThreadScreen> {
   final _title = TextEditingController();
   final _content = TextEditingController();
   final _tagInput = TextEditingController();
+  final _errors = FormErrors(['title', 'content', 'tags']);
   final List<String> _tags = [];
   bool _spoiler = false;
   bool _busy = false;
@@ -73,11 +75,14 @@ class _CreateThreadScreenState extends State<CreateThreadScreen> {
   }
 
   Future<void> _post() async {
+    _errors.clear();
     if (!validateForm(context, _form, message: 'Please give your thread a title (at least 3 characters).')) return;
     final repo = context.read<Repository>();
     setState(() => _busy = true);
-    final ok = await runAction(
+    final ok = await submitForm(
       context,
+      _form,
+      _errors,
       () => repo.createThread(
         title: _title.text.trim(),
         content: _content.text.trim(),
@@ -98,67 +103,73 @@ class _CreateThreadScreenState extends State<CreateThreadScreen> {
       appBar: AppBar(title: const Text('Create thread'), leading: const CloseButton()),
       body: Form(
         key: _form,
-        child: ListView(padding: const EdgeInsets.all(16), children: [
-          TextFormField(
-            controller: _title,
-            maxLength: 200,
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
-            decoration: const InputDecoration(hintText: 'Thread title…'),
-            validator: (v) =>
-                (v == null || v.trim().length < 3) ? 'Title must have at least 3 characters' : null,
-          ),
-          const SizedBox(height: 8),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.movie_outlined, color: AppColors.red),
-              title: Text(_movieTitle ?? 'Link a movie (optional)'),
-              trailing: _movieId == null
-                  ? const Icon(Icons.add)
-                  : IconButton(
-                      icon: const Icon(Icons.close),
-                      onPressed: () => setState(() {
-                        _movieId = null;
-                        _movieTitle = null;
-                      }),
-                    ),
-              onTap: _pickMovie,
+        autovalidateMode: _errors.autovalidateMode,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            TextFormField(
+              controller: _title,
+              maxLength: 200,
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+              decoration: const InputDecoration(hintText: 'Thread title…'),
+              validator: _errors.check('title',
+                  (v) => (v == null || v.trim().length < 3) ? 'Title must have at least 3 characters' : null),
             ),
-          ),
-          const SizedBox(height: 14),
-          Wrap(spacing: 8, runSpacing: 4, children: [
-            for (final t in _tags)
-              InputChip(label: Text('#$t'), onDeleted: () => setState(() => _tags.remove(t))),
+            const SizedBox(height: 8),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.movie_outlined, color: AppColors.red),
+                title: Text(_movieTitle ?? 'Link a movie (optional)'),
+                trailing: _movieId == null
+                    ? const Icon(Icons.add)
+                    : IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => setState(() {
+                          _movieId = null;
+                          _movieTitle = null;
+                        }),
+                      ),
+                onTap: _pickMovie,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Wrap(spacing: 8, runSpacing: 4, children: [
+              for (final t in _tags)
+                InputChip(label: Text('#$t'), onDeleted: () => setState(() => _tags.remove(t))),
+            ]),
+            TextField(
+              controller: _tagInput,
+              decoration: InputDecoration(
+                hintText: 'Add a tag (e.g. nolan)',
+                errorText: _errors['tags'],
+                suffixIcon: IconButton(icon: const Icon(Icons.add), onPressed: _addTag),
+              ),
+              onSubmitted: (_) => _addTag(),
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _content,
+              minLines: 6,
+              maxLines: 12,
+              maxLength: 8000,
+              decoration: const InputDecoration(hintText: 'Write your thoughts here…'),
+              validator: _errors.check('content'),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Contains spoilers'),
+              value: _spoiler,
+              activeThumbColor: AppColors.red,
+              onChanged: (v) => setState(() => _spoiler = v),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: _busy ? null : _post,
+              icon: const Icon(Icons.send, size: 18),
+              label: const Text('Post'),
+            ),
           ]),
-          TextField(
-            controller: _tagInput,
-            decoration: InputDecoration(
-              hintText: 'Add a tag (e.g. nolan)',
-              suffixIcon: IconButton(icon: const Icon(Icons.add), onPressed: _addTag),
-            ),
-            onSubmitted: (_) => _addTag(),
-          ),
-          const SizedBox(height: 14),
-          TextFormField(
-            controller: _content,
-            minLines: 6,
-            maxLines: 12,
-            maxLength: 8000,
-            decoration: const InputDecoration(hintText: 'Write your thoughts here…'),
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Contains spoilers'),
-            value: _spoiler,
-            activeThumbColor: AppColors.red,
-            onChanged: (v) => setState(() => _spoiler = v),
-          ),
-          const SizedBox(height: 8),
-          FilledButton.icon(
-            onPressed: _busy ? null : _post,
-            icon: const Icon(Icons.send, size: 18),
-            label: const Text('Post'),
-          ),
-        ]),
+        ),
       ),
     );
   }

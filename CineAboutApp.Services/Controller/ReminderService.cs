@@ -1,6 +1,8 @@
 using CineAboutApp.Interfaces.Controller;
 using CineAboutApp.Interfaces.General;
 using CineAboutApp.Model;
+using CineAboutApp.Models.Enums;
+using CineAboutApp.Models.Requests.Reminder;
 using CineAboutApp.Models.Responses;
 using CineAboutApp.Models.SearchObjects;
 using CineAboutApp.Services.Database;
@@ -14,30 +16,37 @@ namespace CineAboutApp.Services.Controller
         ITmdbClient tmdb,
         IUserNotifier notifier) : IReminderService
     {
-        public async Task<List<UpcomingTitleResponse>> GetUpcomingAsync(CancellationToken cancellationToken = default)
+        private const int MaxEpisodeTitleLength = 200;
+
+        public async Task<List<UpcomingTitleResponse>> GetUpcomingAsync(ReminderMediaType type, CancellationToken cancellationToken = default)
         {
             var userId = identity.GetCurrentUserId();
             var today = DateTime.UtcNow.Date;
 
-            var upcoming = (await tmdb.GetUpcomingAsync(cancellationToken))
+            var upcoming = (await tmdb.GetUpcomingAsync(type, cancellationToken))
                 .Where(t => t.ReleaseDate.Date >= today)
                 .ToList();
 
             var reminded = (await db.Reminders.AsNoTracking()
-                    .Where(r => r.UserId == userId)
-                    .Select(r => r.TmdbId)
+                    .Where(r => r.UserId == userId && r.MediaType == type)
+                    .Select(r => new { r.TmdbId, r.SeasonNumber, r.EpisodeNumber })
                     .ToListAsync(cancellationToken))
+                .Select(r => (r.TmdbId, r.SeasonNumber, r.EpisodeNumber))
                 .ToHashSet();
 
             return upcoming.Select(t => new UpcomingTitleResponse
             {
                 TmdbId = t.Id,
+                MediaType = type,
+                SeasonNumber = t.SeasonNumber,
+                EpisodeNumber = t.EpisodeNumber,
+                EpisodeTitle = t.EpisodeTitle,
                 Title = t.Title,
                 Overview = t.Overview,
                 PosterUrl = t.PosterUrl,
                 ReleaseDate = t.ReleaseDate,
                 DaysUntilRelease = (t.ReleaseDate.Date - today).Days,
-                HasReminder = reminded.Contains(t.Id)
+                HasReminder = reminded.Contains((t.Id, t.SeasonNumber, t.EpisodeNumber))
             }).ToList();
         }
 
@@ -57,23 +66,38 @@ namespace CineAboutApp.Services.Controller
             return new MyPagedList<ReminderResponse>(reminders.Select(ToResponse).ToList(), total, pageNumber, pageSize);
         }
 
-        public async Task<ReminderResponse> CreateAsync(int tmdbId, CancellationToken cancellationToken = default)
+        public async Task<ReminderResponse> CreateAsync(ReminderInsertRequest request, CancellationToken cancellationToken = default)
         {
             var userId = identity.GetCurrentUserId();
+            var type = request.MediaType;
+            var isEpisode = type == ReminderMediaType.Episode;
+            if (isEpisode && (request.SeasonNumber == null || request.EpisodeNumber == null))
+                throw new BusinessException("An episode needs a season number and an episode number.");
 
-            if (await db.Reminders.AnyAsync(r => r.UserId == userId && r.TmdbId == tmdbId, cancellationToken))
-                throw new BusinessException("Podsjetnik za ovaj naslov već postoji.");
+            var season = isEpisode ? request.SeasonNumber : null;
+            var episode = isEpisode ? request.EpisodeNumber : null;
 
-            var title = await tmdb.GetTitleAsync(tmdbId, cancellationToken)
-                ?? throw new NotFoundException("Naslov nije pronađen u TMDB bazi.");
+            if (await db.Reminders.AnyAsync(r => r.UserId == userId && r.TmdbId == request.TmdbId && r.MediaType == type
+                    && r.SeasonNumber == season && r.EpisodeNumber == episode, cancellationToken))
+                throw new BusinessException("A reminder for this title already exists.");
+
+            var title = (isEpisode
+                    ? await tmdb.GetEpisodeAsync(request.TmdbId, season!.Value, episode!.Value, cancellationToken)
+                    : await tmdb.GetTitleAsync(request.TmdbId, type, cancellationToken))
+                ?? throw new NotFoundException("Naslov ili datum izlaska nije pronađen u TMDB bazi.");
 
             if (title.ReleaseDate.Date < DateTime.UtcNow.Date)
-                throw new BusinessException("Ovaj naslov je već izašao. Podsjetnik je moguće postaviti samo za nadolazeće naslove.");
+                throw new BusinessException("This title has already been released. Reminders can only be set for upcoming titles.");
 
+            var episodeTitle = isEpisode ? title.EpisodeTitle : null;
             var reminder = new Reminder
             {
                 UserId = userId,
                 TmdbId = title.Id,
+                MediaType = type,
+                SeasonNumber = season,
+                EpisodeNumber = episode,
+                EpisodeTitle = episodeTitle?.Length > MaxEpisodeTitleLength ? episodeTitle[..MaxEpisodeTitleLength] : episodeTitle,
                 Title = title.Title,
                 PosterUrl = title.PosterUrl,
                 ReleaseDate = title.ReleaseDate.Date,
@@ -93,7 +117,7 @@ namespace CineAboutApp.Services.Controller
                 .ExecuteDeleteAsync(cancellationToken);
 
             if (removed == 0)
-                throw new NotFoundException("Podsjetnik", id);
+                throw new NotFoundException("Reminder", id);
         }
 
         public async Task<int> DispatchDueAsync(CancellationToken cancellationToken = default)
@@ -113,9 +137,14 @@ namespace CineAboutApp.Services.Controller
 
                 await notifier.NotifyAsync(
                     [reminder.UserId],
-                    "Izlazi danas!",
-                    $"'{reminder.Title}' izlazi danas. Uživajte u gledanju!",
-                    new Dictionary<string, string> { ["type"] = "reminder", ["tmdbId"] = reminder.TmdbId.ToString() },
+                    "Out today!",
+                    ReleaseMessage(reminder),
+                    new Dictionary<string, string>
+                    {
+                        ["type"] = "reminder",
+                        ["tmdbId"] = reminder.TmdbId.ToString(),
+                        ["mediaType"] = reminder.MediaType.ToString()
+                    },
                     cancellationToken);
 
                 reminder.NotificationSent = true;
@@ -127,10 +156,26 @@ namespace CineAboutApp.Services.Controller
             return due.Count(r => r.ReleaseDate.Date == today);
         }
 
+        private static string ReleaseMessage(Reminder reminder)
+        {
+            if (reminder.MediaType == ReminderMediaType.Series)
+                return $"New series: '{reminder.Title}' starts today. Enjoy watching!";
+
+            if (reminder.MediaType != ReminderMediaType.Episode)
+                return $"'{reminder.Title}' is out today. Enjoy watching!";
+
+            var name = string.IsNullOrWhiteSpace(reminder.EpisodeTitle) ? string.Empty : $" ({reminder.EpisodeTitle})";
+            return $"New episode: '{reminder.Title}', S{reminder.SeasonNumber}E{reminder.EpisodeNumber}{name} is out today.";
+        }
+
         private static ReminderResponse ToResponse(Reminder r) => new()
         {
             Id = r.Id,
             TmdbId = r.TmdbId,
+            MediaType = r.MediaType,
+            SeasonNumber = r.SeasonNumber,
+            EpisodeNumber = r.EpisodeNumber,
+            EpisodeTitle = r.EpisodeTitle,
             Title = r.Title,
             PosterUrl = r.PosterUrl,
             ReleaseDate = r.ReleaseDate,

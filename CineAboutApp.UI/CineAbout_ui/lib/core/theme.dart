@@ -57,6 +57,7 @@ ThemeData buildTheme() {
         borderSide: const BorderSide(color: AppColors.red),
       ),
       hintStyle: const TextStyle(color: AppColors.muted),
+      errorMaxLines: 6,
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(

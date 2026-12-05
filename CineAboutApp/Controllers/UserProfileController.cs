@@ -1,4 +1,5 @@
 using CineAboutApp.Interfaces.Controller;
+using CineAboutApp.Models;
 using CineAboutApp.Models.Requests.User;
 using CineAboutApp.Models.Responses;
 using CineAboutApp.Models.Responses.User;
@@ -42,6 +43,15 @@ namespace CineAboutApp.WebAPI.Controllers
         {
             var result = await service.GetPublicProfileAsync(id, ct);
             if (result == null) return NotFound("Profile not found or is private.");
+            return Ok(result);
+        }
+
+        [Authorize(Roles = AppRoles.Admin)]
+        [HttpGet("{id:int}/activity")]
+        public async Task<ActionResult<UserActivityResponse>> GetActivity(int id, CancellationToken ct = default)
+        {
+            var result = await service.GetActivityAsync(id, ct);
+            if (result == null) return NotFound("User not found.");
             return Ok(result);
         }
 

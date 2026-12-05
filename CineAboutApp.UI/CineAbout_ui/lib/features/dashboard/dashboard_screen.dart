@@ -186,10 +186,10 @@ class _KpiRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final tiles = [
       _Kpi('Users', kpis.totalUsers, Icons.people_outline, kpis.usersTrend),
-      _Kpi('New users (7d)', kpis.newUsers, Icons.person_add_alt, null),
+      _Kpi('New users (7d)', kpis.newUsers, Icons.person_add_alt, kpis.newUsersTrend),
       _Kpi('Reviews', kpis.totalReviews, Icons.rate_review_outlined, kpis.reviewsTrend),
       _Kpi('Threads', kpis.activeThreads, Icons.forum_outlined, kpis.threadsTrend),
-      _Kpi('Titles', kpis.totalMovies, Icons.movie_outlined, null),
+      _Kpi('Titles', kpis.totalMovies, Icons.movie_outlined, kpis.moviesTrend),
       _Kpi('Quiz sessions', kpis.quizSessions, Icons.quiz_outlined, kpis.quizTrend),
     ];
     return Row(children: [

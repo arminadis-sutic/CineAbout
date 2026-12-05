@@ -4,6 +4,7 @@ using CineAboutApp.Models.Requests.Studio;
 using CineAboutApp.Models.Responses;
 using CineAboutApp.Models.SearchObjects;
 using CineAboutApp.Services.Database;
+using CineAboutApp.Services.General;
 using MapsterMapper;
 using Microsoft.EntityFrameworkCore;
 
@@ -20,7 +21,7 @@ namespace CineAboutApp.Services.Controller
             }
 
             var admin = identity.IsAdmin();
-            return await db.Movies.AsNoTracking()
+            var movies = await db.Movies.AsNoTracking()
                 .Where(m => m.StudioId == id && (admin || m.IsVisible))
                 .OrderByDescending(m => m.ReleaseYear).ThenBy(m => m.Title)
                 .Select(m => new MovieSummaryResponse
@@ -29,10 +30,17 @@ namespace CineAboutApp.Services.Controller
                     Title = m.Title,
                     ReleaseYear = m.ReleaseYear,
                     Type = m.Type,
-                    PosterUrl = m.PosterUrl,
-                    AverageRating = m.Reviews.Where(r => r.Status == CineAboutApp.Models.Enums.ReviewStatus.Active).Select(r => (double?)r.Rating).Average() ?? 0
+                    PosterUrl = m.PosterUrl
                 })
                 .ToListAsync(cancellationToken);
+
+            var ratings = await MovieStats.GetRatingsAsync(db, movies.Select(m => m.Id).ToList(), cancellationToken);
+            foreach (var movie in movies)
+            {
+                movie.AverageRating = ratings.GetValueOrDefault(movie.Id).Average;
+            }
+
+            return movies;
         }
 
         protected override IQueryable<Studio> GetIncludeQuery(IQueryable<Studio> query)
@@ -81,12 +89,12 @@ namespace CineAboutApp.Services.Controller
         {
             if (!await db.Countries.AnyAsync(c => c.Id == countryId, cancellationToken))
             {
-                throw new UserException("Odabrana država ne postoji.");
+                throw new FieldValidationException("countryId", "The selected country does not exist.");
             }
 
             if (await db.Studios.AnyAsync(s => s.Name == name && s.CountryId == countryId && s.Id != ignoreId, cancellationToken))
             {
-                throw new UserException($"Studio '{name}' iz te države već postoji.");
+                throw new FieldValidationException("name", $"Studio '{name}' from that country already exists.");
             }
         }
 

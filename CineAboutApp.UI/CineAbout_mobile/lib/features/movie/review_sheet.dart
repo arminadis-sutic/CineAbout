@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/form_errors.dart';
 import '../../core/models.dart';
 import '../../core/repository.dart';
 import '../../core/theme.dart';
@@ -33,6 +34,7 @@ class _ReviewSheet extends StatefulWidget {
 class _ReviewSheetState extends State<_ReviewSheet> {
   late int _rating = widget.existing?.rating ?? 7;
   late final _text = TextEditingController(text: widget.existing?.text);
+  final _errors = FormErrors(['rating', 'text']);
   bool _busy = false;
 
   static const _labels = {
@@ -48,19 +50,25 @@ class _ReviewSheetState extends State<_ReviewSheet> {
 
   Future<void> _save() async {
     final repo = context.read<Repository>();
-    setState(() => _busy = true);
-    final ok = await runAction(
-      context,
-      () => repo.saveReview(
+    setState(() {
+      _busy = true;
+      _errors.clear();
+    });
+    try {
+      await repo.saveReview(
           id: widget.existing?.id,
           movieId: widget.movie.id,
           rating: _rating,
-          text: _text.text.trim()),
-      success: 'Review saved.',
-    );
-    if (!mounted) return;
-    setState(() => _busy = false);
-    if (ok) Navigator.pop(context, true);
+          text: _text.text.trim());
+      if (!mounted) return;
+      showMessage(context, 'Review saved.');
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      final general = _errors.take(e);
+      if (general != null) showMessage(context, general, error: true);
+      setState(() => _busy = false);
+    }
   }
 
   Future<void> _delete() async {
@@ -103,15 +111,24 @@ class _ReviewSheetState extends State<_ReviewSheet> {
             divisions: 10,
             activeColor: AppColors.gold,
             label: '$_rating',
-            onChanged: (v) => setState(() => _rating = v.round()),
+            onChanged: (v) => setState(() {
+              _rating = v.round();
+              _errors.remove('rating');
+            }),
           ),
+          FieldErrorText(_errors['rating']),
           TextField(
             controller: _text,
             minLines: 4,
             maxLines: 6,
             maxLength: 4000,
-            decoration: const InputDecoration(
-                hintText: 'Share your thoughts… What did you love about the movie?'),
+            decoration: InputDecoration(
+                hintText: 'Share your thoughts… What did you love about the movie?',
+                errorText: _errors['text'],
+                errorMaxLines: 3),
+            onChanged: (_) {
+              if (_errors['text'] != null) setState(() => _errors.remove('text'));
+            },
           ),
           const SizedBox(height: 8),
           FilledButton(

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/auth_state.dart';
+import '../../core/form_errors.dart';
 import '../../core/validators.dart';
 import '../../core/widgets.dart';
 import 'login_screen.dart';
@@ -20,6 +21,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   final _email = TextEditingController();
   bool _busy = false;
   bool _sent = false;
+  final _errors = FormErrors(['email']);
 
   @override
   void dispose() {
@@ -28,10 +30,11 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   }
 
   Future<void> _submit() async {
+    _errors.clear();
     if (!validateForm(context, _form, message: 'Enter a valid e-mail address.')) return;
     final auth = context.read<AuthState>();
     setState(() => _busy = true);
-    final ok = await runAction(context, () => auth.requestPasswordReset(_email.text.trim()));
+    final ok = await submitForm(context, _form, _errors, () => auth.requestPasswordReset(_email.text.trim()));
     if (!mounted) return;
     setState(() {
       _busy = false;
@@ -61,12 +64,13 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           const SizedBox(height: 16),
           Form(
             key: _form,
+            autovalidateMode: _errors.autovalidateMode,
             child: TextFormField(
               controller: _email,
               keyboardType: TextInputType.emailAddress,
               autocorrect: false,
               decoration: const InputDecoration(labelText: 'E-mail'),
-              validator: Validators.email,
+              validator: _errors.check('email', Validators.email),
               onFieldSubmitted: (_) => _submit(),
             ),
           ),

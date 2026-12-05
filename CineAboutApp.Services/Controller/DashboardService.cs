@@ -1,6 +1,7 @@
 ﻿using CineAboutApp.Models.Enums;
 using CineAboutApp.Models.Responses;
 using CineAboutApp.Services.Database;
+using CineAboutApp.Services.General;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 
@@ -24,12 +25,22 @@ namespace CineAboutApp.Services.Controller
             var now = DateTime.UtcNow;
             var currentPeriodStart = now.Date.AddDays(-7);
             var previousPeriodStart = currentPeriodStart.AddDays(-7);
+            var equalLengthPreviousStart = currentPeriodStart - (now - currentPeriodStart);
+
+            var newUsers = await db.MyAppUsers
+                .CountAsync(u => !u.IsDeleted && u.RegistrationDate >= currentPeriodStart, ct);
+            var previousNewUsers = await db.MyAppUsers
+                .CountAsync(u => !u.IsDeleted && u.RegistrationDate >= equalLengthPreviousStart && u.RegistrationDate < currentPeriodStart, ct);
+            var newTitles = await db.Movies.CountAsync(m => m.CreatedAt >= currentPeriodStart, ct);
+            var previousNewTitles = await db.Movies
+                .CountAsync(m => m.CreatedAt >= equalLengthPreviousStart && m.CreatedAt < currentPeriodStart, ct);
 
             var result = new DashboardKpiResponse
             {
                 TotalUsers = await db.MyAppUsers.CountAsync(u => !u.IsDeleted, ct),
-                NewUsersLast7Days = await db.MyAppUsers
-                    .CountAsync(u => !u.IsDeleted && u.RegistrationDate >= currentPeriodStart, ct),
+                NewUsersLast7Days = newUsers,
+                NewUsersTrendPercent = TrendPercent(newUsers, previousNewUsers),
+                MoviesTrendPercent = TrendPercent(newTitles, previousNewTitles),
 
                 TotalReviews = await db.Reviews.CountAsync(ct),
 
@@ -38,7 +49,7 @@ namespace CineAboutApp.Services.Controller
 
                 TotalMovies = await db.Movies.CountAsync(ct),
 
-                TotalQuizSessions = await db.QuizSessions.CountAsync(ct),
+                TotalQuizSessions = await db.QuizSessions.CountAsync(q => q.IsCompleted, ct),
 
                 UsersTrendPercent = await CalculateTrendPercentAsync(
                     db.MyAppUsers
@@ -69,7 +80,8 @@ namespace CineAboutApp.Services.Controller
 
                 QuizSessionsTrendPercent = await CalculateTrendPercentAsync(
                     db.QuizSessions
-                        .Where(q => q.PlayedAt >= previousPeriodStart &&
+                        .Where(q => q.IsCompleted &&
+                                    q.PlayedAt >= previousPeriodStart &&
                                     q.PlayedAt < now)
                         .Select(q => q.PlayedAt),
                     currentPeriodStart,
@@ -130,7 +142,8 @@ namespace CineAboutApp.Services.Controller
                 .ToDictionaryAsync(x => x.Date, x => x.Count, ct);
 
             var quizzesByDay = await db.QuizSessions
-                .Where(q => q.PlayedAt >= startDate &&
+                .Where(q => q.IsCompleted &&
+                            q.PlayedAt >= startDate &&
                             q.PlayedAt < endDateExclusive)
                 .GroupBy(q => q.PlayedAt.Date)
                 .Select(g => new { Date = g.Key, Count = g.Count() })
@@ -171,6 +184,8 @@ namespace CineAboutApp.Services.Controller
                 return cached;
             }
 
+            var reviews = db.Reviews.Visible();
+
             var result = await db.Movies
                 .AsNoTracking()
                 .Where(m => m.IsVisible)
@@ -180,11 +195,11 @@ namespace CineAboutApp.Services.Controller
                     Title = m.Title,
                     PosterUrl = m.PosterUrl,
 
-                    ReviewCount = m.Reviews.Count(),
+                    ReviewCount = reviews.Count(r => r.MovieId == m.Id),
 
-                    AverageRating = m.Reviews.Any()
-                        ? m.Reviews.Average(r => r.Rating)
-                        : 0,
+                    AverageRating = reviews
+                        .Where(r => r.MovieId == m.Id)
+                        .Average(r => (double?)r.Rating) ?? 0,
 
                     WatchlistCount = m.WatchlistItems.Count(
                         w => w.ListType == WatchlistType.Watchlist),
@@ -274,6 +289,11 @@ namespace CineAboutApp.Services.Controller
             var previousCount = counts
                 .FirstOrDefault(x => x.Period == 0)?.Count ?? 0;
 
+            return TrendPercent(currentCount, previousCount);
+        }
+
+        private static int TrendPercent(int currentCount, int previousCount)
+        {
             if (previousCount == 0)
                 return currentCount == 0 ? 0 : 100;
 

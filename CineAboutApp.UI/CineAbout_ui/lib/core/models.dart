@@ -70,7 +70,9 @@ class Kpis {
         usersTrend = _int(j['usersTrendPercent']),
         reviewsTrend = _int(j['reviewsTrendPercent']),
         threadsTrend = _int(j['threadsTrendPercent']),
-        quizTrend = _int(j['quizSessionsTrendPercent']);
+        quizTrend = _int(j['quizSessionsTrendPercent']),
+        newUsersTrend = _int(j['newUsersTrendPercent']),
+        moviesTrend = _int(j['moviesTrendPercent']);
 
   final int totalUsers,
       newUsers,
@@ -81,7 +83,9 @@ class Kpis {
       usersTrend,
       reviewsTrend,
       threadsTrend,
-      quizTrend;
+      quizTrend,
+      newUsersTrend,
+      moviesTrend;
 }
 
 class ActivityPoint {

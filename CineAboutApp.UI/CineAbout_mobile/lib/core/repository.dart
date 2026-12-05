@@ -85,7 +85,7 @@ class Repository {
           await api.get('Review', query: {
             'MovieId': movieId,
             'UserId': userId,
-            'Status': 'Active',
+            'VisibleOnly': true,
             'SortBy': sortBy,
             'PageNumber': page,
             'PageSize': pageSize,
@@ -188,16 +188,16 @@ class Repository {
 
   Future<void> removeWatchlist(int movieId) => api.delete('Watchlist/$movieId');
 
-  Future<QuizStart> startDailyQuiz() async =>
-      QuizStart((await api.post('Quiz/daily/start')) as Map<String, dynamic>);
+  Future<QuizState> startDailyQuiz() async =>
+      QuizState((await api.post('Quiz/daily/start')) as Map<String, dynamic>);
 
-  Future<QuizStart> startFreeQuiz({String? category, String? difficulty, int count = 5}) async =>
-      QuizStart((await api.post('Quiz/free/start',
+  Future<QuizState> startFreeQuiz({String? category, String? difficulty, int count = 5}) async =>
+      QuizState((await api.post('Quiz/free/start',
           body: {'category': category, 'difficulty': difficulty, 'count': count})) as Map<String, dynamic>);
 
-  Future<QuizResult> submitQuiz(int sessionId, List<Map<String, dynamic>> answers) async =>
-      QuizResult((await api.post('Quiz/submit',
-          body: {'sessionId': sessionId, 'answers': answers})) as Map<String, dynamic>);
+  Future<QuizState> answerQuiz(int sessionId, int questionId, String option) async =>
+      QuizState((await api.post('Quiz/$sessionId/answer',
+          body: {'questionId': questionId, 'selectedOption': option})) as Map<String, dynamic>);
 
   Future<Streak> myStreak() async =>
       Streak((await api.get('Quiz/streak')) as Map<String, dynamic>);
@@ -223,7 +223,6 @@ class Repository {
     String? phone,
     DateTime? dateOfBirth,
     bool? push,
-    bool? email,
     bool? isPublic,
     String? imagePath,
     bool removeImage = false,
@@ -234,7 +233,6 @@ class Repository {
         if (phone != null) 'Phone': phone,
         if (dateOfBirth != null) 'DateOfBirth': dateOfBirth.toIso8601String(),
         if (push != null) 'PushNotificationsEnabled': push,
-        if (email != null) 'EmailNotificationsEnabled': email,
         if (isPublic != null) 'IsProfilePublic': isPublic,
         if (removeImage) 'RemoveImage': true,
       }, filePath: imagePath, fileField: 'Image');
@@ -285,7 +283,8 @@ class Repository {
   Future<Paged<FeedItem>> feed({int page = 1}) async => Paged.fromJson(
       await api.get('Follow/feed', query: {'PageNumber': page, 'PageSize': 20}), FeedItem.new);
 
-  Future<List<Upcoming>> upcoming() async => _all(await api.get('Reminder/upcoming'), Upcoming.new);
+  Future<List<Upcoming>> upcoming([String type = 'Movie']) async =>
+      _all(await api.get('Reminder/upcoming', query: {'type': type}), Upcoming.new);
 
   Future<List<Reminder>> myReminders() async {
     final all = <Reminder>[];
@@ -297,7 +296,12 @@ class Repository {
     return all;
   }
 
-  Future<void> createReminder(int tmdbId) => api.post('Reminder', body: {'tmdbId': tmdbId});
+  Future<void> createReminder(Upcoming item) => api.post('Reminder', body: {
+        'tmdbId': item.tmdbId,
+        'mediaType': item.mediaType,
+        'seasonNumber': item.season,
+        'episodeNumber': item.episode,
+      });
 
   Future<void> deleteReminder(int id) => api.delete('Reminder/$id');
 

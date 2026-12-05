@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Thumb;
 import 'package:provider/provider.dart';
 
 import '../../core/models.dart';
@@ -174,12 +174,7 @@ class _UserDetailsDialog extends StatelessWidget {
               ]),
               const SizedBox(height: 12),
               Center(
-                child: CircleAvatar(
-                  radius: 34,
-                  backgroundColor: AppColors.surfaceHigh,
-                  child: Text(user.username.isEmpty ? '?' : user.username[0].toUpperCase(),
-                      style: const TextStyle(fontSize: 26)),
-                ),
+                child: Thumb(url: user.imageUrl, label: user.fullName, round: true, size: 68),
               ),
               const SizedBox(height: 12),
               Text(user.fullName,

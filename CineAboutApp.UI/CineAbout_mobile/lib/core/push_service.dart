@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:flutter/foundation.dart';
 
 import 'api_client.dart';
 
@@ -22,8 +21,8 @@ class PushService {
     try {
       await Firebase.initializeApp();
       _ready = true;
-    } catch (e) {
-      debugPrint('Push disabled: Firebase is not configured in this build ($e)');
+    } catch (_) {
+      // Firebase is not configured in this build: the app works without push notifications.
     }
   }
 
@@ -40,8 +39,8 @@ class PushService {
       await _refresh?.cancel();
       // ignore: deprecated_member_use
       _refresh = messaging.onTokenRefresh.listen((t) => _send(api, t));
-    } catch (e) {
-      debugPrint('Push registration failed: $e');
+    } catch (_) {
+      // Push is optional: a failed registration must not affect signing in.
     }
   }
 

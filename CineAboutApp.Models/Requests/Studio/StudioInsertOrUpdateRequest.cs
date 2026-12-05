@@ -4,20 +4,20 @@ namespace CineAboutApp.Models.Requests.Studio
 {
     public class StudioInsertOrUpdateRequest
     {
-        [Required(ErrorMessage = "Naziv studija je obavezan.")]
-        [StringLength(200, ErrorMessage = "Naziv studija može imati najviše 200 znakova.")]
+        [Required(ErrorMessage = "Studio name is required.")]
+        [StringLength(200, ErrorMessage = "Studio name must not exceed 200 characters.")]
         public required string Name { get; set; }
 
-        [Range(1, int.MaxValue, ErrorMessage = "Odaberite državu.")]
+        [Range(1, int.MaxValue, ErrorMessage = "Select a country.")]
         public int CountryId { get; set; }
 
-        [Range(1850, 2100, ErrorMessage = "Godina osnivanja mora biti između 1850. i 2100.")]
+        [Range(1850, 2100, ErrorMessage = "Year founded must be between 1850 and 2100.")]
         public int FoundedYear { get; set; }
 
-        [StringLength(2000, ErrorMessage = "Opis može imati najviše 2000 znakova.")]
+        [StringLength(2000, ErrorMessage = "Description must not exceed 2000 characters.")]
         public string Description { get; set; } = string.Empty;
 
-        [StringLength(500, ErrorMessage = "Adresa logotipa može imati najviše 500 znakova.")]
+        [StringLength(500, ErrorMessage = "Logo URL must not exceed 500 characters.")]
         public string LogoUrl { get; set; } = string.Empty;
     }
 }

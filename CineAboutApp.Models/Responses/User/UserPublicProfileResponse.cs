@@ -18,6 +18,7 @@ namespace CineAboutApp.Models.Responses.User
         public string? Email { get; set; }
 
         public bool IsFollowedByCurrentUser { get; set; }
+        public bool CanBeFollowed { get; set; }
         public int FollowersCount { get; set; }
         public int FollowingCount { get; set; }
 

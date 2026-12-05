@@ -4,8 +4,8 @@ namespace CineAboutApp.Models.Requests.QuizCategory
 {
     public class QuizCategoryInsertOrUpdateRequest
     {
-        [Required(ErrorMessage = "Naziv kategorije je obavezan.")]
-        [StringLength(200, ErrorMessage = "Naziv kategorije može imati najviše 200 znakova.")]
+        [Required(ErrorMessage = "Category name is required.")]
+        [StringLength(200, ErrorMessage = "Category name must not exceed 200 characters.")]
         public required string Name { get; set; }
     }
 }

@@ -6,6 +6,7 @@ using CineAboutApp.Models.Requests.Review;
 using CineAboutApp.Models.Responses;
 using CineAboutApp.Models.SearchObjects;
 using CineAboutApp.Services.Database;
+using CineAboutApp.Services.General;
 using MapsterMapper;
 using Microsoft.EntityFrameworkCore;
 
@@ -29,7 +30,7 @@ namespace CineAboutApp.Services.Controller
         public override async Task<ReviewResponse?> GetByIdAsync(int id, CancellationToken cancellationToken = default)
         {
             var review = await base.GetByIdAsync(id, cancellationToken);
-            if (review != null && review.Status != ReviewStatus.Active && !identity.IsAdmin())
+            if (review != null && !ReviewVisibility.IsVisible(review.Status) && !identity.IsAdmin())
             {
                 return null;
             }
@@ -39,11 +40,12 @@ namespace CineAboutApp.Services.Controller
 
         protected override IQueryable<Review> ApplyFilters(IQueryable<Review> query, ReviewSearchObject search)
         {
-            if (!identity.IsAdmin())
+            if (!identity.IsAdmin() || search.VisibleOnly)
             {
-                query = query.Where(x => x.Status == ReviewStatus.Active);
+                query = query.Visible();
             }
-            else if (search.Status.HasValue)
+
+            if (identity.IsAdmin() && search.Status.HasValue)
             {
                 query = query.Where(x => x.Status == search.Status.Value);
             }
@@ -85,7 +87,7 @@ namespace CineAboutApp.Services.Controller
 
         protected override IQueryable<Review> ApplySorting(IQueryable<Review> query, ReviewSearchObject search)
         {
-            return search.SortBy switch
+            var ordered = search.SortBy switch
             {
                 ReviewSortBy.Date => query.OrderByDescending(x => x.CreatedAt),
                 ReviewSortBy.Rating => query.OrderByDescending(x => x.Rating).ThenByDescending(x => x.CreatedAt),
@@ -93,6 +95,7 @@ namespace CineAboutApp.Services.Controller
                     .OrderByDescending(x => x.ReviewVotes.Count(v => v.IsHelpful) - x.ReviewVotes.Count(v => !v.IsHelpful))
                     .ThenByDescending(x => x.CreatedAt)
             };
+            return ordered.ThenByDescending(x => x.Id);
         }
 
         protected override ReviewResponse MapToResponse(Review entity)
@@ -124,10 +127,10 @@ namespace CineAboutApp.Services.Controller
             var userId = identity.GetCurrentUserId();
 
             var movie = await db.Movies.AsNoTracking().FirstOrDefaultAsync(m => m.Id == request.MovieId, cancellationToken)
-                ?? throw new NotFoundException("Film", request.MovieId);
+                ?? throw new NotFoundException("Movie", request.MovieId);
 
             if (!movie.IsVisible && !identity.IsAdmin())
-                throw new NotFoundException("Film", request.MovieId);
+                throw new NotFoundException("Movie", request.MovieId);
 
             if (await db.Reviews.AnyAsync(r => r.UserId == userId && r.MovieId == request.MovieId, cancellationToken))
                 throw new BusinessException("Već ste ocijenili ovaj film. Uredite postojeću recenziju umjesto dodavanja nove.");
@@ -211,8 +214,8 @@ namespace CineAboutApp.Services.Controller
             {
                 await notifier.NotifyAsync(
                     [entity.UserId],
-                    "Recenzija uklonjena",
-                    $"Vaša recenzija za film '{entity.Movie.Title}' uklonjena je zbog kršenja pravila zajednice.",
+                    "Review removed",
+                    $"Your review of the movie '{entity.Movie.Title}' was removed for violating the community rules.",
                     new Dictionary<string, string> { ["type"] = "review_removed", ["reviewId"] = id.ToString() },
                     cancellationToken);
             }
@@ -224,10 +227,13 @@ namespace CineAboutApp.Services.Controller
         {
             var userId = identity.GetCurrentUserId();
             var review = await db.Reviews.AsNoTracking().FirstOrDefaultAsync(r => r.Id == reviewId, cancellationToken)
-                ?? throw new NotFoundException("Recenzija", reviewId);
+                ?? throw new NotFoundException("Review", reviewId);
+
+            if (review.Status == ReviewStatus.Removed)
+                throw new NotFoundException("The review has been removed and can no longer be voted on.");
 
             if (review.UserId == userId)
-                throw new BusinessException("Ne možete glasati za vlastitu recenziju.");
+                throw new BusinessException("You cannot vote on your own review.");
 
             var vote = await db.ReviewVotes.FirstOrDefaultAsync(v => v.ReviewId == reviewId && v.UserId == userId, cancellationToken);
             if (vote == null)
@@ -246,16 +252,17 @@ namespace CineAboutApp.Services.Controller
                 .Where(v => v.ReviewId == reviewId && v.UserId == userId)
                 .ExecuteDeleteAsync(cancellationToken);
 
-            return await GetByIdAsync(reviewId, cancellationToken) ?? throw new NotFoundException("Recenzija", reviewId);
+            return await GetByIdAsync(reviewId, cancellationToken) ?? throw new NotFoundException("Review", reviewId);
         }
 
         public async Task<RatingSummaryResponse> GetSummaryAsync(int movieId, CancellationToken cancellationToken = default)
         {
             if (!await db.Movies.AnyAsync(m => m.Id == movieId, cancellationToken))
-                throw new NotFoundException("Film", movieId);
+                throw new NotFoundException("Movie", movieId);
 
             var counts = await db.Reviews
-                .Where(r => r.MovieId == movieId && r.Status != ReviewStatus.Removed)
+                .Visible()
+                .Where(r => r.MovieId == movieId)
                 .GroupBy(r => r.Rating)
                 .Select(g => new { Rating = g.Key, Count = g.Count() })
                 .ToListAsync(cancellationToken);

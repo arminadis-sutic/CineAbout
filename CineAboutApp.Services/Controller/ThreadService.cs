@@ -166,7 +166,7 @@ namespace CineAboutApp.Services.Controller
         public override async Task<ThreadResponse> CreateAsync(ThreadInsertOrUpdateRequest request, CancellationToken cancellationToken = default)
         {
             var userId = identity.GetCurrentUserId();
-            await EnsureMovieExistsAsync(request.MovieId, cancellationToken);
+            await EnsureMovieAvailableAsync(request.MovieId, cancellationToken);
 
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
@@ -198,9 +198,9 @@ namespace CineAboutApp.Services.Controller
             EnsureOwnerOrAdmin(entity.UserId);
 
             if (!identity.IsAdmin() && entity.Status != ThreadStatus.Active)
-                throw new BusinessException("Zaključanu diskusiju nije moguće uređivati.");
+                throw new BusinessException("A locked discussion cannot be edited.");
 
-            await EnsureMovieExistsAsync(request.MovieId, cancellationToken);
+            await EnsureMovieAvailableAsync(request.MovieId, cancellationToken);
 
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             entity.Title = request.Title.Trim();
@@ -259,11 +259,11 @@ namespace CineAboutApp.Services.Controller
 
                 if (status is ThreadStatus.Locked or ThreadStatus.Removed)
                 {
-                    var action = status == ThreadStatus.Locked ? "zaključana" : "uklonjena";
+                    var action = status == ThreadStatus.Locked ? "locked" : "removed";
                     await notifier.NotifyAsync(
                         [entity.UserId],
-                        $"Diskusija {action}",
-                        $"Vaša diskusija '{entity.Title}' je {action} od strane moderatora.",
+                        $"Discussion {action}",
+                        $"Your discussion '{entity.Title}' was {action} by a moderator.",
                         new Dictionary<string, string> { ["type"] = "thread_status", ["threadId"] = id.ToString() },
                         cancellationToken);
                 }
@@ -276,10 +276,10 @@ namespace CineAboutApp.Services.Controller
         {
             var userId = identity.GetCurrentUserId();
             var thread = await db.Threads.AsNoTracking().FirstOrDefaultAsync(t => t.Id == threadId, cancellationToken)
-                ?? throw new NotFoundException("Diskusija", threadId);
+                ?? throw new NotFoundException("Thread", threadId);
 
             if (thread.Status == ThreadStatus.Removed)
-                throw new NotFoundException("Diskusija", threadId);
+                throw new NotFoundException("The discussion has been removed and can no longer be voted on.");
 
             var vote = await db.ThreadVotes.FirstOrDefaultAsync(v => v.ThreadId == threadId && v.UserId == userId, cancellationToken);
             if (vote == null)
@@ -298,7 +298,7 @@ namespace CineAboutApp.Services.Controller
                 .Where(v => v.ThreadId == threadId && v.UserId == userId)
                 .ExecuteDeleteAsync(cancellationToken);
 
-            return await GetByIdAsync(threadId, cancellationToken) ?? throw new NotFoundException("Diskusija", threadId);
+            return await GetByIdAsync(threadId, cancellationToken) ?? throw new NotFoundException("Thread", threadId);
         }
 
         public async Task<List<string>> GetPopularTagsAsync(int count, CancellationToken cancellationToken = default)
@@ -345,10 +345,14 @@ namespace CineAboutApp.Services.Controller
                 .Distinct()
                 .ToList();
 
-        private async Task EnsureMovieExistsAsync(int? movieId, CancellationToken ct)
+        private async Task EnsureMovieAvailableAsync(int? movieId, CancellationToken ct)
         {
-            if (movieId != null && !await db.Movies.AnyAsync(m => m.Id == movieId, ct))
-                throw new NotFoundException("Film", movieId.Value);
+            if (movieId == null)
+                return;
+
+            var isAdmin = identity.IsAdmin();
+            if (!await db.Movies.AnyAsync(m => m.Id == movieId && (isAdmin || m.IsVisible), ct))
+                throw new NotFoundException("The selected title is no longer available. Choose another title.");
         }
 
         private void EnsureOwnerOrAdmin(int ownerId)

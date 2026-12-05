@@ -20,6 +20,6 @@ namespace CineAboutApp.Models.Requests
             return date >= new DateTime(minYear, 1, 1) && date.Date <= DateTime.UtcNow.Date;
         }
 
-        public override string FormatErrorMessage(string name) => ErrorMessage ?? $"Datum mora biti između {minYear}. godine i danas.";
+        public override string FormatErrorMessage(string name) => ErrorMessage ?? $"Date must be between the year {minYear} and today.";
     }
 }

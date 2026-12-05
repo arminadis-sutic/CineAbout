@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/form_errors.dart';
 import '../../core/models.dart';
 import '../../core/repository.dart';
 import '../../core/widgets.dart';
@@ -46,16 +47,11 @@ class ReferenceScreen extends StatelessWidget {
   }
 }
 
-class _ReferenceInput {
-  _ReferenceInput(this.name, this.countryId);
-
-  final String name;
-  final int? countryId;
-}
-
 class _ReferenceDialog extends StatefulWidget {
-  const _ReferenceDialog({required this.title, required this.item, required this.withCountry});
+  const _ReferenceDialog(
+      {required this.title, required this.item, required this.withCountry, required this.save});
 
+  final Future<void> Function(String name, int? countryId) save;
   final String title;
   final Named? item;
   final bool withCountry;
@@ -66,6 +62,8 @@ class _ReferenceDialog extends StatefulWidget {
 
 class _ReferenceDialogState extends State<_ReferenceDialog> {
   final _form = GlobalKey<FormState>();
+  final _errors = FormErrors(['name', 'countryId']);
+  bool _saving = false;
   late final TextEditingController _name = TextEditingController(text: widget.item?.name);
   int? _countryId;
   List<Named> _countries = const [];
@@ -91,9 +89,18 @@ class _ReferenceDialogState extends State<_ReferenceDialog> {
     super.dispose();
   }
 
-  void _submit() {
-    if (_form.currentState!.validate()) {
-      Navigator.pop(context, _ReferenceInput(_name.text.trim(), _countryId));
+  Future<void> _submit() async {
+    if (_saving) return;
+    _errors.clear();
+    if (!_form.currentState!.validate()) return;
+    setState(() => _saving = true);
+    final ok = await submitForm(context, _form, _errors, () => widget.save(_name.text.trim(), _countryId),
+        success: 'Saved.');
+    if (!mounted) return;
+    if (ok) {
+      Navigator.pop(context, true);
+    } else {
+      setState(() => _saving = false);
     }
   }
 
@@ -105,13 +112,14 @@ class _ReferenceDialogState extends State<_ReferenceDialog> {
         width: 360,
         child: Form(
           key: _form,
+          autovalidateMode: _errors.autovalidateMode,
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             TextFormField(
               controller: _name,
               autofocus: true,
               maxLength: 200,
               decoration: const InputDecoration(labelText: 'Name'),
-              validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+              validator: _errors.check('name', (v) => (v == null || v.trim().isEmpty) ? 'Required' : null),
               onFieldSubmitted: (_) => _submit(),
             ),
             if (widget.withCountry)
@@ -122,14 +130,14 @@ class _ReferenceDialogState extends State<_ReferenceDialog> {
                 decoration: const InputDecoration(labelText: 'Country *'),
                 items: [for (final c in _countries) DropdownMenuItem(value: c.id, child: Text(c.name))],
                 onChanged: (v) => setState(() => _countryId = v),
-                validator: (v) => v == null ? 'Required' : null,
+                validator: _errors.check('countryId', (v) => v == null ? 'Required' : null),
               ),
           ]),
         ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: _submit, child: const Text('Save')),
+        FilledButton(onPressed: _saving ? null : _submit, child: const Text('Save')),
       ],
     );
   }
@@ -159,23 +167,18 @@ class _ReferenceListState extends State<_ReferenceList> with AutomaticKeepAliveC
   void _reload() => setState(() => _version++);
 
   Future<void> _edit([Named? item]) async {
-    final input = await showDialog<_ReferenceInput>(
+    final repo = context.read<Repository>();
+    final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => _ReferenceDialog(
         title: '${item == null ? 'Add' : 'Edit'} ${widget.noun}',
         item: item,
         withCountry: _withCountry,
+        save: (name, countryId) => repo.saveReference(widget.controller, item?.id, name,
+            extra: _withCountry ? {'countryId': countryId} : null),
       ),
     );
-    if (input == null || !mounted) return;
-    final repo = context.read<Repository>();
-    if (await runAction(
-        context,
-        () => repo.saveReference(widget.controller, item?.id, input.name,
-            extra: _withCountry ? {'countryId': input.countryId} : null),
-        success: 'Saved.')) {
-      _reload();
-    }
+    if (saved == true && mounted) _reload();
   }
 
   Future<void> _delete(Named item) async {

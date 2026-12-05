@@ -11,18 +11,20 @@ using Microsoft.EntityFrameworkCore;
 
 namespace CineAboutApp.Services.Controller
 {
-    public class QuizService(ApplicationDbContext db, IIdentityService identity) : IQuizService
+    public class QuizService(ApplicationDbContext db, IIdentityService identity, TimeProvider? clock = null) : IQuizService
     {
         public const int SecondsPerQuestion = 20;
+        public const int NetworkToleranceSeconds = 2;
         private const int DailyQuestionCount = 5;
         private const int BasePoints = 100;
         private const int MaxSpeedBonus = 50;
-        private const double ClockToleranceSeconds = 5;
 
-        public async Task<QuizStartResponse> StartDailyAsync(CancellationToken cancellationToken = default)
+        private DateTime Now => (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+
+        public async Task<QuizStateResponse> StartDailyAsync(CancellationToken cancellationToken = default)
         {
             var userId = identity.GetCurrentUserId();
-            var today = DateTime.UtcNow.Date;
+            var today = Now.Date;
 
             var todaysSessions = await db.QuizSessions
                 .Where(s => s.UserId == userId && s.Mode == QuizMode.Daily && s.PlayedAt >= today)
@@ -30,15 +32,15 @@ namespace CineAboutApp.Services.Controller
                 .ToListAsync(cancellationToken);
 
             if (todaysSessions.Any(s => s.IsCompleted))
-                throw new BusinessException("Dnevni kviz ste već odigrali danas. Vratite se sutra za novi.");
+                throw new BusinessException("You have already played today's daily quiz. Come back tomorrow for a new one.");
 
             var open = todaysSessions.FirstOrDefault();
             if (open != null)
-                return await BuildStartResponseAsync(open, cancellationToken);
+                return await ResumeAsync(open.Id, cancellationToken);
 
             var allIds = await db.QuizQuestions.AsNoTracking().OrderBy(q => q.Id).Select(q => q.Id).ToListAsync(cancellationToken);
             if (allIds.Count == 0)
-                throw new BusinessException("Trenutno nema dostupnih kviz pitanja.");
+                throw new BusinessException("There are no quiz questions available right now.");
 
             var random = new Random(today.Year * 10000 + today.Month * 100 + today.Day);
             var picked = allIds.OrderBy(_ => random.Next()).Take(DailyQuestionCount).ToList();
@@ -46,7 +48,7 @@ namespace CineAboutApp.Services.Controller
             return await CreateSessionAsync(userId, QuizMode.Daily, picked, cancellationToken);
         }
 
-        public async Task<QuizStartResponse> StartFreeAsync(FreeQuizRequest request, CancellationToken cancellationToken = default)
+        public async Task<QuizStateResponse> StartFreeAsync(FreeQuizRequest request, CancellationToken cancellationToken = default)
         {
             var userId = identity.GetCurrentUserId();
 
@@ -72,14 +74,15 @@ namespace CineAboutApp.Services.Controller
             return await CreateSessionAsync(userId, QuizMode.Free, picked, cancellationToken);
         }
 
-        private async Task<QuizStartResponse> CreateSessionAsync(
+        private async Task<QuizStateResponse> CreateSessionAsync(
             int userId, QuizMode mode, List<int> questionIds, CancellationToken ct)
         {
+            var now = Now;
             var session = new QuizSession
             {
                 UserId = userId,
                 Mode = mode,
-                PlayedAt = DateTime.UtcNow,
+                PlayedAt = now,
                 Score = 0,
                 IsCompleted = false
             };
@@ -87,125 +90,199 @@ namespace CineAboutApp.Services.Controller
             foreach (var questionId in questionIds)
                 session.QuizSessionAnswers.Add(new QuizSessionAnswer { QuizQuestionId = questionId, SelectedOption = string.Empty });
 
+            var first = session.QuizSessionAnswers.First();
+            first.StartedAt = now;
+            first.DeadlineAt = now.AddSeconds(SecondsPerQuestion);
+
             db.QuizSessions.Add(session);
             await db.SaveChangesAsync(ct);
 
-            return await BuildStartResponseAsync(session, ct);
+            return await BuildStateAsync(session.Id, ct);
         }
 
-        private async Task<QuizStartResponse> BuildStartResponseAsync(QuizSession session, CancellationToken ct)
+        private async Task<QuizStateResponse> ResumeAsync(int sessionId, CancellationToken ct)
         {
-            var questions = await db.QuizSessionAnswers.AsNoTracking()
-                .Where(a => a.QuizSessionId == session.Id)
+            var current = await db.QuizSessionAnswers.AsNoTracking()
+                .Include(a => a.QuizQuestion)
+                .Where(a => a.QuizSessionId == sessionId && a.AnsweredAt == null)
                 .OrderBy(a => a.Id)
-                .Select(a => new QuizPlayQuestionResponse
-                {
-                    QuestionId = a.QuizQuestionId,
-                    Text = a.QuizQuestion.Text,
-                    OptionA = a.QuizQuestion.OptionA,
-                    OptionB = a.QuizQuestion.OptionB,
-                    OptionC = a.QuizQuestion.OptionC,
-                    OptionD = a.QuizQuestion.OptionD,
-                    Category = a.QuizQuestion.Category!.Name,
-                    Difficulty = a.QuizQuestion.Difficulty
-                })
+                .FirstAsync(ct);
+
+            int? expired = null;
+            if (current.StartedAt == null)
+            {
+                await StartQuestionAsync(current.Id, ct);
+            }
+            else if (Now >= current.DeadlineAt)
+            {
+                expired = await db.QuizSessionAnswers.CountAsync(a => a.QuizSessionId == sessionId && a.Id <= current.Id, ct);
+                await RecordAnswerAsync(sessionId, current, string.Empty, ct);
+            }
+
+            var state = await BuildStateAsync(sessionId, ct);
+            state.Resumed = true;
+            state.ExpiredQuestionNumber = expired;
+            return state;
+        }
+
+        public async Task<QuizStateResponse> AnswerAsync(int sessionId, QuizAnswerRequest request, CancellationToken cancellationToken = default)
+        {
+            var userId = identity.GetCurrentUserId();
+
+            var session = await db.QuizSessions.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Id == sessionId && s.UserId == userId, cancellationToken)
+                ?? throw new NotFoundException("Quiz session", sessionId);
+
+            var answer = await db.QuizSessionAnswers.AsNoTracking()
+                .Include(a => a.QuizQuestion)
+                .FirstOrDefaultAsync(a => a.QuizSessionId == sessionId && a.QuizQuestionId == request.QuestionId, cancellationToken)
+                ?? throw new BusinessException("The answer refers to a question that is not part of this quiz.");
+
+            if (answer.AnsweredAt == null)
+            {
+                if (session.IsCompleted)
+                    throw new BusinessException("This quiz has already been submitted.");
+                if (answer.StartedAt == null)
+                    throw new BusinessException("This question is not up yet.");
+
+                var option = (request.SelectedOption ?? string.Empty).Trim().ToUpperInvariant();
+                await RecordAnswerAsync(sessionId, answer, option, cancellationToken);
+            }
+
+            return await BuildStateAsync(sessionId, cancellationToken);
+        }
+
+        private async Task RecordAnswerAsync(int sessionId, QuizSessionAnswer answer, string option, CancellationToken ct)
+        {
+            var now = Now;
+            var seconds = Math.Clamp((now - answer.StartedAt!.Value).TotalSeconds, 0, SecondsPerQuestion);
+            var inTime = now <= answer.DeadlineAt!.Value.AddSeconds(NetworkToleranceSeconds);
+            var correct = inTime && option.Length > 0
+                && string.Equals(option, answer.QuizQuestion.CorrectOption, StringComparison.OrdinalIgnoreCase);
+
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+
+            var recorded = await db.QuizSessionAnswers
+                .Where(a => a.Id == answer.Id && a.AnsweredAt == null)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(a => a.AnsweredAt, now)
+                    .SetProperty(a => a.SelectedOption, option)
+                    .SetProperty(a => a.IsCorrect, correct)
+                    .SetProperty(a => a.ResponseSeconds, seconds), ct);
+            if (recorded == 0)
+                return;
+
+            var nextId = await db.QuizSessionAnswers
+                .Where(a => a.QuizSessionId == sessionId && a.AnsweredAt == null)
+                .OrderBy(a => a.Id)
+                .Select(a => (int?)a.Id)
+                .FirstOrDefaultAsync(ct);
+
+            if (nextId != null)
+                await StartQuestionAsync(nextId.Value, ct);
+            else
+                await CompleteAsync(sessionId, ct);
+
+            await transaction.CommitAsync(ct);
+        }
+
+        private Task<int> StartQuestionAsync(int answerId, CancellationToken ct)
+        {
+            var startedAt = Now;
+            var deadline = startedAt.AddSeconds(SecondsPerQuestion);
+            return db.QuizSessionAnswers
+                .Where(a => a.Id == answerId && a.StartedAt == null)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(a => a.StartedAt, startedAt)
+                    .SetProperty(a => a.DeadlineAt, deadline), ct);
+        }
+
+        private async Task CompleteAsync(int sessionId, CancellationToken ct)
+        {
+            var session = await db.QuizSessions.FirstAsync(s => s.Id == sessionId, ct);
+            var answers = await db.QuizSessionAnswers.AsNoTracking()
+                .Where(a => a.QuizSessionId == sessionId)
                 .ToListAsync(ct);
 
-            return new QuizStartResponse
+            session.Score = answers.Sum(Points);
+            session.IsCompleted = true;
+
+            if (session.Mode == QuizMode.Daily)
+                await UpdateStreakAsync(session.UserId, ct);
+
+            await db.SaveChangesAsync(ct);
+        }
+
+        private static int Points(QuizSessionAnswer answer) => answer.IsCorrect
+            ? BasePoints + (int)Math.Round(MaxSpeedBonus * (1 - Math.Clamp(answer.ResponseSeconds, 0, SecondsPerQuestion) / SecondsPerQuestion))
+            : 0;
+
+        private async Task<QuizStateResponse> BuildStateAsync(int sessionId, CancellationToken ct)
+        {
+            var session = await db.QuizSessions.AsNoTracking().FirstAsync(s => s.Id == sessionId, ct);
+            var answers = await db.QuizSessionAnswers.AsNoTracking()
+                .Include(a => a.QuizQuestion).ThenInclude(q => q.Category)
+                .Where(a => a.QuizSessionId == sessionId)
+                .OrderBy(a => a.Id)
+                .ToListAsync(ct);
+
+            var state = new QuizStateResponse
             {
                 SessionId = session.Id,
                 Mode = session.Mode,
                 SecondsPerQuestion = SecondsPerQuestion,
-                Questions = questions
+                QuestionCount = answers.Count,
+                QuestionNumber = answers.Count
             };
-        }
-
-        public async Task<QuizResultResponse> SubmitAsync(QuizSubmitRequest request, CancellationToken cancellationToken = default)
-        {
-            var userId = identity.GetCurrentUserId();
-
-            var session = await db.QuizSessions
-                .Include(s => s.QuizSessionAnswers).ThenInclude(a => a.QuizQuestion)
-                .FirstOrDefaultAsync(s => s.Id == request.SessionId && s.UserId == userId, cancellationToken)
-                ?? throw new NotFoundException("Kviz sesija", request.SessionId);
 
             if (session.IsCompleted)
-                throw new BusinessException("Ovaj kviz je već predat.");
-
-            var submitted = request.Answers;
-            if (submitted.Select(a => a.QuestionId).Distinct().Count() != submitted.Count)
-                throw new BusinessException("Odgovori sadrže duplicirana pitanja.");
-
-            var sessionQuestionIds = session.QuizSessionAnswers.Select(a => a.QuizQuestionId).ToHashSet();
-            if (submitted.Any(a => !sessionQuestionIds.Contains(a.QuestionId)))
-                throw new BusinessException("Odgovori sadrže pitanje koje nije dio ovog kviza.");
-
-            var elapsedSeconds = (DateTime.UtcNow - session.PlayedAt).TotalSeconds;
-            if (submitted.Sum(a => a.ResponseSeconds) > elapsedSeconds + ClockToleranceSeconds)
-                throw new BusinessException("Vrijeme odgovora nije ispravno.");
-
-            var answeredCount = submitted.Count;
-            var unanswered = session.QuizSessionAnswers.Count - answeredCount;
-            var claimedTotal = submitted.Sum(a => a.ResponseSeconds);
-            var serverTotal = Math.Max(0, elapsedSeconds - unanswered * SecondsPerQuestion);
-            var timeScale = 1.0;
-            var evenSeconds = (double?)null;
-            if (answeredCount > 0 && claimedTotal < serverTotal - ClockToleranceSeconds)
             {
-                if (claimedTotal > 0) timeScale = serverTotal / claimedTotal;
-                else evenSeconds = serverTotal / answeredCount;
-            }
-
-            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-
-            var result = new QuizResultResponse { SessionId = session.Id, QuestionCount = session.QuizSessionAnswers.Count };
-            foreach (var answer in session.QuizSessionAnswers.OrderBy(a => a.Id))
-            {
-                var given = submitted.FirstOrDefault(a => a.QuestionId == answer.QuizQuestionId);
-                var option = (given?.SelectedOption ?? string.Empty).Trim().ToUpperInvariant();
-                var seconds = given == null ? SecondsPerQuestion : evenSeconds ?? given.ResponseSeconds * timeScale;
-                var inTime = given != null && seconds <= SecondsPerQuestion;
-                var correct = inTime && option.Length > 0
-                    && string.Equals(option, answer.QuizQuestion.CorrectOption, StringComparison.OrdinalIgnoreCase);
-
-                var points = correct
-                    ? BasePoints + (int)Math.Round(MaxSpeedBonus * (1 - Math.Clamp(seconds, 0, SecondsPerQuestion) / SecondsPerQuestion))
-                    : 0;
-
-                answer.SelectedOption = option;
-                answer.IsCorrect = correct;
-                answer.ResponseSeconds = Math.Min(seconds, SecondsPerQuestion);
-
-                result.Score += points;
-                if (correct)
-                    result.CorrectCount++;
-
-                result.Answers.Add(new QuizAnswerResultResponse
+                var streak = await db.Streaks.AsNoTracking().FirstOrDefaultAsync(s => s.UserId == session.UserId, ct);
+                state.Result = new QuizResultResponse
                 {
-                    QuestionId = answer.QuizQuestionId,
-                    IsCorrect = correct,
-                    CorrectOption = answer.QuizQuestion.CorrectOption,
-                    Points = points
-                });
+                    SessionId = session.Id,
+                    Score = session.Score,
+                    CorrectCount = answers.Count(a => a.IsCorrect),
+                    QuestionCount = answers.Count,
+                    CurrentStreak = EffectiveStreak(streak),
+                    Answers = answers.Select(a => new QuizAnswerResultResponse
+                    {
+                        QuestionId = a.QuizQuestionId,
+                        Text = a.QuizQuestion.Text,
+                        OptionA = a.QuizQuestion.OptionA,
+                        OptionB = a.QuizQuestion.OptionB,
+                        OptionC = a.QuizQuestion.OptionC,
+                        OptionD = a.QuizQuestion.OptionD,
+                        SelectedOption = a.SelectedOption,
+                        IsCorrect = a.IsCorrect,
+                        CorrectOption = a.QuizQuestion.CorrectOption,
+                        Points = Points(a)
+                    }).ToList()
+                };
+                return state;
             }
 
-            session.Score = result.Score;
-            session.IsCompleted = true;
-
-            if (session.Mode == QuizMode.Daily)
-                await UpdateStreakAsync(userId, cancellationToken);
-
-            await db.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-
-            var streak = await db.Streaks.AsNoTracking().FirstOrDefaultAsync(s => s.UserId == userId, cancellationToken);
-            result.CurrentStreak = EffectiveStreak(streak);
-            return result;
+            var index = answers.FindIndex(a => a.AnsweredAt == null);
+            var current = answers[index];
+            state.QuestionNumber = index + 1;
+            state.RemainingSeconds = Math.Max(0, (current.DeadlineAt!.Value - Now).TotalSeconds);
+            state.Question = new QuizPlayQuestionResponse
+            {
+                QuestionId = current.QuizQuestionId,
+                Text = current.QuizQuestion.Text,
+                OptionA = current.QuizQuestion.OptionA,
+                OptionB = current.QuizQuestion.OptionB,
+                OptionC = current.QuizQuestion.OptionC,
+                OptionD = current.QuizQuestion.OptionD,
+                Category = current.QuizQuestion.Category?.Name ?? string.Empty,
+                Difficulty = current.QuizQuestion.Difficulty
+            };
+            return state;
         }
 
         private async Task UpdateStreakAsync(int userId, CancellationToken ct)
         {
-            var today = DateTime.UtcNow.Date;
+            var today = Now.Date;
             var streak = await db.Streaks.FirstOrDefaultAsync(s => s.UserId == userId, ct);
 
             if (streak == null)
@@ -225,6 +302,8 @@ namespace CineAboutApp.Services.Controller
 
         private static int EffectiveStreak(Streak? streak) => StreakRules.Effective(streak);
 
+        private static int CompetitionRank(int usersWithHigherScore) => usersWithHigherScore + 1;
+
         public async Task<StreakResponse> GetStreakAsync(int? userId, CancellationToken cancellationToken = default)
         {
             var currentUserId = identity.GetCurrentUserId();
@@ -237,7 +316,7 @@ namespace CineAboutApp.Services.Controller
                     .Select(p => (bool?)p.IsProfilePublic)
                     .FirstOrDefaultAsync(cancellationToken);
                 if (isPublic != true)
-                    throw new NotFoundException("Profil nije pronađen ili je privatan.");
+                    throw new NotFoundException("Profile not found or is private.");
             }
 
             var streak = await db.Streaks.AsNoTracking().FirstOrDefaultAsync(s => s.UserId == targetId, cancellationToken);
@@ -272,6 +351,17 @@ namespace CineAboutApp.Services.Controller
                 .Take(count)
                 .ToListAsync(cancellationToken);
 
+            if (top.Count == count)
+            {
+                var lastTotal = top[^1].Total;
+                var shown = top.Select(t => t.UserId).ToHashSet();
+                var tiedAtLimit = await totals
+                    .Where(t => t.Total == lastTotal)
+                    .OrderBy(t => t.UserId)
+                    .ToListAsync(cancellationToken);
+                top.AddRange(tiedAtLimit.Where(t => !shown.Contains(t.UserId)));
+            }
+
             var currentUserId = identity.GetCurrentUserIdNullable();
             var userIds = top.Select(t => t.UserId).ToList();
             if (currentUserId != null)
@@ -302,7 +392,7 @@ namespace CineAboutApp.Services.Controller
 
             var response = new LeaderboardResponse
             {
-                Entries = top.Select((t, index) => ToEntry(index + 1, t.UserId, t.Total, t.Sessions)).ToList()
+                Entries = top.Select(t => ToEntry(CompetitionRank(top.Count(o => o.Total > t.Total)), t.UserId, t.Total, t.Sessions)).ToList()
             };
 
             if (currentUserId != null)
@@ -311,7 +401,7 @@ namespace CineAboutApp.Services.Controller
                 if (mine != null)
                 {
                     var better = await totals.CountAsync(t => t.Total > mine.Total, cancellationToken);
-                    response.Me = ToEntry(better + 1, mine.UserId, mine.Total, mine.Sessions);
+                    response.Me = ToEntry(CompetitionRank(better), mine.UserId, mine.Total, mine.Sessions);
                 }
             }
 

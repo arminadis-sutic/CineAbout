@@ -5,20 +5,20 @@ namespace CineAboutApp.Models.Requests.Person
 {
     public class PersonInsertOrUpdateRequest
     {
-        [Required(ErrorMessage = "Ime i prezime je obavezno.")]
-        [StringLength(200, ErrorMessage = "Ime može imati najviše 200 znakova.")]
+        [Required(ErrorMessage = "Full name is required.")]
+        [StringLength(200, ErrorMessage = "Name must not exceed 200 characters.")]
         public required string FullName { get; set; }
 
-        [EnumDataType(typeof(PersonRoleType), ErrorMessage = "Uloga osobe nije ispravna.")]
+        [EnumDataType(typeof(PersonRoleType), ErrorMessage = "The person's role is not valid.")]
         public PersonRoleType RoleType { get; set; }
 
-        [NotInFutureDate(1850, ErrorMessage = "Datum rođenja mora biti između 1850. godine i danas.")]
+        [NotInFutureDate(1850, ErrorMessage = "Date of birth must be between the year 1850 and today.")]
         public DateTime BirthDate { get; set; }
 
-        [StringLength(4000, ErrorMessage = "Biografija može imati najviše 4000 znakova.")]
+        [StringLength(4000, ErrorMessage = "Biography must not exceed 4000 characters.")]
         public string Biography { get; set; } = string.Empty;
 
-        [StringLength(500, ErrorMessage = "Adresa fotografije može imati najviše 500 znakova.")]
+        [StringLength(500, ErrorMessage = "Photo URL must not exceed 500 characters.")]
         public string PhotoUrl { get; set; } = string.Empty;
     }
 }

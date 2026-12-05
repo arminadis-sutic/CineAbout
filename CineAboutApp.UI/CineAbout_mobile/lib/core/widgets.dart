@@ -4,12 +4,13 @@ import 'config.dart';
 import 'models.dart';
 import 'theme.dart';
 
-void showMessage(BuildContext context, String message, {bool error = false}) {
+void showMessage(BuildContext context, String message,
+    {bool error = false, Duration duration = const Duration(seconds: 3)}) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(
       backgroundColor: error ? const Color(0xFF7A1C22) : const Color(0xFF1E6B3A),
-      duration: const Duration(seconds: 3),
+      duration: duration,
       content: Row(children: [
         Icon(error ? Icons.error_outline : Icons.check_circle_outline, color: Colors.white, size: 22),
         const SizedBox(width: 12),

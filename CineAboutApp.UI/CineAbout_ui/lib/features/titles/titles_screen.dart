@@ -19,8 +19,26 @@ class _TitlesScreenState extends State<TitlesScreen> {
   final _table = PagedTableController();
   String _search = '';
   String? _type;
+  int? _genreId;
+  int? _year;
+  List<Named> _genres = const [];
   bool _editing = false;
   int? _editId;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadGenres();
+  }
+
+  Future<void> _loadGenres() async {
+    try {
+      final genres = await context.read<Repository>().reference('Genre');
+      if (mounted) setState(() => _genres = genres);
+    } catch (e) {
+      if (mounted) showMessage(context, 'Genres could not be loaded: $e', error: true);
+    }
+  }
 
   void _edit(int? id) => setState(() {
         _editing = true;
@@ -83,11 +101,31 @@ class _TitlesScreenState extends State<TitlesScreen> {
               _table.reset();
             },
           ),
+          FilterDropdown<int>(
+            key: ValueKey('genre-filter-${_genres.length}'),
+            label: 'Genre',
+            value: _genreId,
+            options: {for (final g in _genres) g.id: g.name},
+            onChanged: (v) {
+              setState(() => _genreId = v);
+              _table.reset();
+            },
+          ),
+          FilterDropdown<int>(
+            label: 'Year',
+            value: _year,
+            options: {for (var y = DateTime.now().year + 1; y >= 1888; y--) y: '$y'},
+            onChanged: (v) {
+              setState(() => _year = v);
+              _table.reset();
+            },
+          ),
         ]),
         const SizedBox(height: 16),
         PagedTable<MovieSummary>(
           controller: _table,
-          fetch: (page) => repo.movies(search: _search, type: _type, page: page),
+          fetch: (page) =>
+              repo.movies(search: _search, type: _type, genreId: _genreId, releaseYear: _year, page: page),
           columns: const [
             DataColumnSpec('Title', flex: 3),
             DataColumnSpec('Type', width: 90),

@@ -1,5 +1,4 @@
-﻿using CineAboutApp.Models.Enums;
-using CineAboutApp.Models.Responses;
+﻿using CineAboutApp.Models.Responses;
 using CineAboutApp.Services.Database;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,7 +13,8 @@ namespace CineAboutApp.Services.General
                 return new Dictionary<int, (double, int)>();
 
             var rows = await db.Reviews
-                .Where(r => movieIds.Contains(r.MovieId) && r.Status != ReviewStatus.Removed)
+                .Visible()
+                .Where(r => movieIds.Contains(r.MovieId))
                 .GroupBy(r => r.MovieId)
                 .Select(g => new { MovieId = g.Key, Avg = g.Average(r => (double)r.Rating), Count = g.Count() })
                 .ToListAsync(ct);

@@ -356,6 +356,9 @@ namespace CineAboutApp.Services.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<int>("Duration")
                         .HasColumnType("int");
 
@@ -758,6 +761,12 @@ namespace CineAboutApp.Services.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<DateTime?>("AnsweredAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("DeadlineAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<bool>("IsCorrect")
                         .HasColumnType("bit");
 
@@ -773,6 +782,9 @@ namespace CineAboutApp.Services.Migrations
                     b.Property<string>("SelectedOption")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("datetime2");
 
                     b.HasKey("Id");
 
@@ -791,6 +803,16 @@ namespace CineAboutApp.Services.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("EpisodeNumber")
+                        .HasColumnType("int");
+
+                    b.Property<string>("EpisodeTitle")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("MediaType")
+                        .HasColumnType("int");
+
                     b.Property<bool>("NotificationSent")
                         .HasColumnType("bit");
 
@@ -800,6 +822,9 @@ namespace CineAboutApp.Services.Migrations
 
                     b.Property<DateTime>("ReleaseDate")
                         .HasColumnType("datetime2");
+
+                    b.Property<int?>("SeasonNumber")
+                        .HasColumnType("int");
 
                     b.Property<string>("Title")
                         .IsRequired()
@@ -813,7 +838,7 @@ namespace CineAboutApp.Services.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId", "TmdbId")
+                    b.HasIndex("UserId", "TmdbId", "MediaType", "SeasonNumber", "EpisodeNumber")
                         .IsUnique();
 
                     b.ToTable("Reminders");

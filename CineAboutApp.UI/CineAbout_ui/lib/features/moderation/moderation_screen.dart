@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/form_errors.dart';
 import '../../core/models.dart';
 import '../../core/paged_table.dart';
 import '../../core/repository.dart';
@@ -337,6 +338,7 @@ class _ReportsTab extends StatefulWidget {
 
 class _ReportsTabState extends State<_ReportsTab> {
   final _table = PagedTableController();
+  String _search = '';
   String? _status = 'Pending';
   String? _type;
 
@@ -353,6 +355,13 @@ class _ReportsTabState extends State<_ReportsTab> {
     final repo = context.read<Repository>();
     return ListView(padding: const EdgeInsets.only(top: 14), children: [
       Wrap(spacing: 12, runSpacing: 12, children: [
+        SearchBox(
+          hint: 'Search reason or reporter',
+          onChanged: (v) {
+            _search = v;
+            _table.reset();
+          },
+        ),
         FilterDropdown<String>(
           label: 'Status',
           value: _status,
@@ -375,7 +384,7 @@ class _ReportsTabState extends State<_ReportsTab> {
       const SizedBox(height: 16),
       PagedTable<ContentReport>(
         controller: _table,
-        fetch: (page) => repo.reports(status: _status, targetType: _type, page: page),
+        fetch: (page) => repo.reports(search: _search, status: _status, targetType: _type, page: page),
         columns: const [
           DataColumnSpec('Content', flex: 4),
           DataColumnSpec('Reason', flex: 3),
@@ -415,6 +424,7 @@ class _DecisionDialogState extends State<_DecisionDialog> {
   bool _remove = true;
   bool _busy = false;
   String? _noteError;
+  final _errors = FormErrors(['adminNote']);
 
   @override
   void dispose() {
@@ -430,17 +440,23 @@ class _DecisionDialogState extends State<_DecisionDialog> {
     }
     final repo = context.read<Repository>();
     setState(() => _busy = true);
-    final ok = await runAction(
-      context,
-      () => repo.decideReport(widget.report.id,
+    try {
+      await repo.decideReport(widget.report.id,
           status: status,
           removeContent: status == 'Resolved' && _remove,
-          note: note.isEmpty ? null : note),
-      success: status == 'Resolved' ? 'Report resolved.' : 'Report dismissed.',
-    );
-    if (!mounted) return;
-    setState(() => _busy = false);
-    if (ok) Navigator.pop(context, true);
+          note: note.isEmpty ? null : note);
+      if (!mounted) return;
+      showMessage(context, status == 'Resolved' ? 'Report resolved.' : 'Report dismissed.');
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      final general = _errors.take(e);
+      setState(() {
+        _busy = false;
+        _noteError = _errors['adminNote'];
+      });
+      if (general != null) showMessage(context, general, error: true);
+    }
   }
 
   @override
@@ -572,33 +588,32 @@ class _ThreadDialogState extends State<_ThreadDialog> {
     }
   }
 
-  Future<String?> _editText(String title, String initial, {bool multiline = true}) {
-    return showDialog<String>(
+  Future<void> _edit(String title, List<_EditField> fields, String success,
+      Future<void> Function(List<String> values) save) async {
+    final saved = await showDialog<bool>(
       context: context,
-      builder: (ctx) => _TextEditDialog(title: title, initial: initial, multiline: multiline),
+      builder: (ctx) => _TextEditDialog(title: title, fields: fields, success: success, save: save),
+    );
+    if (saved == true && mounted) _load();
+  }
+
+  Future<void> _editThread(ThreadDetail d) {
+    final repo = context.read<Repository>();
+    return _edit(
+      'Edit thread',
+      [
+        _EditField('title', 'Title', d.thread.title, multiline: false),
+        _EditField('content', 'Text', d.thread.content),
+      ],
+      'Thread updated.',
+      (values) => repo.updateThread(d, title: values[0], content: values[1], hasSpoiler: d.thread.hasSpoiler),
     );
   }
 
-  Future<void> _editThread(ThreadDetail d) async {
-    final title = await _editText('Edit thread title', d.thread.title, multiline: false);
-    if (title == null || !mounted) return;
-    final content = await _editText('Edit thread text', d.thread.content);
-    if (content == null || !mounted) return;
+  Future<void> _editComment(ThreadComment c) {
     final repo = context.read<Repository>();
-    if (await runAction(
-        context, () => repo.updateThread(d, title: title, content: content, hasSpoiler: d.thread.hasSpoiler),
-        success: 'Thread updated.')) {
-      _load();
-    }
-  }
-
-  Future<void> _editComment(ThreadComment c) async {
-    final text = await _editText('Edit comment by @${c.username}', c.content);
-    if (text == null || !mounted) return;
-    final repo = context.read<Repository>();
-    if (await runAction(context, () => repo.updateComment(c.id, text), success: 'Comment updated.')) {
-      _load();
-    }
+    return _edit('Edit comment by @${c.username}', [_EditField('content', 'Comment', c.content)],
+        'Comment updated.', (values) => repo.updateComment(c.id, values[0]));
   }
 
   Future<void> _deleteComment(ThreadComment c) async {
@@ -681,24 +696,51 @@ class _ThreadDialogState extends State<_ThreadDialog> {
   }
 }
 
-class _TextEditDialog extends StatefulWidget {
-  const _TextEditDialog({required this.title, required this.initial, required this.multiline});
+class _EditField {
+  const _EditField(this.name, this.label, this.initial, {this.multiline = true});
 
-  final String title, initial;
+  final String name, label, initial;
   final bool multiline;
+}
+
+class _TextEditDialog extends StatefulWidget {
+  const _TextEditDialog({required this.title, required this.fields, required this.success, required this.save});
+
+  final String title, success;
+  final List<_EditField> fields;
+  final Future<void> Function(List<String> values) save;
 
   @override
   State<_TextEditDialog> createState() => _TextEditDialogState();
 }
 
 class _TextEditDialogState extends State<_TextEditDialog> {
-  late final _controller = TextEditingController(text: widget.initial);
+  late final _controllers = [for (final f in widget.fields) TextEditingController(text: f.initial)];
+  late final _errors = FormErrors([for (final f in widget.fields) f.name]);
   final _form = GlobalKey<FormState>();
+  bool _saving = false;
 
   @override
   void dispose() {
-    _controller.dispose();
+    for (final c in _controllers) {
+      c.dispose();
+    }
     super.dispose();
+  }
+
+  Future<void> _submit() async {
+    _errors.clear();
+    if (!_form.currentState!.validate()) return;
+    setState(() => _saving = true);
+    final ok = await submitForm(
+        context, _form, _errors, () => widget.save([for (final c in _controllers) c.text.trim()]),
+        success: widget.success);
+    if (!mounted) return;
+    if (ok) {
+      Navigator.pop(context, true);
+    } else {
+      setState(() => _saving = false);
+    }
   }
 
   @override
@@ -709,24 +751,27 @@ class _TextEditDialogState extends State<_TextEditDialog> {
         width: 480,
         child: Form(
           key: _form,
-          child: TextFormField(
-            controller: _controller,
-            autofocus: true,
-            minLines: widget.multiline ? 4 : 1,
-            maxLines: widget.multiline ? 10 : 1,
-            maxLength: widget.multiline ? 8000 : 200,
-            validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+          autovalidateMode: _errors.autovalidateMode,
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              for (var i = 0; i < widget.fields.length; i++)
+                TextFormField(
+                  controller: _controllers[i],
+                  autofocus: i == 0,
+                  minLines: widget.fields[i].multiline ? 4 : 1,
+                  maxLines: widget.fields[i].multiline ? 10 : 1,
+                  maxLength: widget.fields[i].multiline ? 8000 : 200,
+                  decoration: InputDecoration(labelText: widget.fields[i].label),
+                  validator: _errors.check(
+                      widget.fields[i].name, (v) => (v == null || v.trim().isEmpty) ? 'Required' : null),
+                ),
+            ]),
           ),
         ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: () {
-            if (_form.currentState!.validate()) Navigator.pop(context, _controller.text.trim());
-          },
-          child: const Text('Save'),
-        ),
+        FilledButton(onPressed: _saving ? null : _submit, child: const Text('Save')),
       ],
     );
   }

@@ -25,14 +25,14 @@ namespace CineAboutApp.Services.Controller
 
         protected override async Task BeforeCreate(QuizCategory entity, QuizCategoryInsertOrUpdateRequest request, CancellationToken cancellationToken = default)
         {
-            request.Name = ReferenceNameGuard.Normalize(request.Name, "Kategorija");
+            request.Name = ReferenceNameGuard.Normalize(request.Name, "Category");
             await EnsureUniqueAsync(null, request.Name, cancellationToken);
             entity.Name = request.Name;
         }
 
         protected override async Task BeforeUpdate(QuizCategory entity, QuizCategoryInsertOrUpdateRequest request, CancellationToken cancellationToken = default)
         {
-            request.Name = ReferenceNameGuard.Normalize(request.Name, "Kategorija");
+            request.Name = ReferenceNameGuard.Normalize(request.Name, "Category");
             await EnsureUniqueAsync(entity.Id, request.Name, cancellationToken);
         }
 
@@ -40,7 +40,7 @@ namespace CineAboutApp.Services.Controller
         {
             if (await db.QuizCategories.AnyAsync(c => c.Name == name && c.Id != ignoreId, cancellationToken))
             {
-                throw new UserException($"Kategorija '{name}' već postoji.");
+                throw new FieldValidationException("name", $"Category '{name}' already exists.");
             }
         }
 

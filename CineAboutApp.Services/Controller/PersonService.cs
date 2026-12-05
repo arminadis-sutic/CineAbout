@@ -4,6 +4,7 @@ using CineAboutApp.Models.Requests.Person;
 using CineAboutApp.Models.Responses;
 using CineAboutApp.Models.SearchObjects;
 using CineAboutApp.Services.Database;
+using CineAboutApp.Services.General;
 using MapsterMapper;
 using Microsoft.EntityFrameworkCore;
 
@@ -20,7 +21,7 @@ namespace CineAboutApp.Services.Controller
             }
 
             var admin = identity.IsAdmin();
-            return await db.MovieCasts.AsNoTracking()
+            var movies = await db.MovieCasts.AsNoTracking()
                 .Where(mc => mc.PersonId == id && (admin || mc.Movie.IsVisible))
                 .OrderByDescending(mc => mc.Movie.ReleaseYear).ThenBy(mc => mc.Movie.Title)
                 .Select(mc => new MovieSummaryResponse
@@ -30,10 +31,17 @@ namespace CineAboutApp.Services.Controller
                     ReleaseYear = mc.Movie.ReleaseYear,
                     Type = mc.Movie.Type,
                     PosterUrl = mc.Movie.PosterUrl,
-                    AverageRating = mc.Movie.Reviews.Where(r => r.Status == CineAboutApp.Models.Enums.ReviewStatus.Active).Select(r => (double?)r.Rating).Average() ?? 0,
                     RoleInMovie = mc.RoleInMovie
                 })
                 .ToListAsync(cancellationToken);
+
+            var ratings = await MovieStats.GetRatingsAsync(db, movies.Select(m => m.Id).Distinct().ToList(), cancellationToken);
+            foreach (var movie in movies)
+            {
+                movie.AverageRating = ratings.GetValueOrDefault(movie.Id).Average;
+            }
+
+            return movies;
         }
 
         protected override IQueryable<Person> ApplyFilters(IQueryable<Person> query, PersonSearchObject search)

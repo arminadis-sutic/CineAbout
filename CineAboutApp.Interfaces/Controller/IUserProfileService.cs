@@ -16,6 +16,8 @@ namespace CineAboutApp.Interfaces.Controller
 
         Task<UserPublicProfileResponse?> GetPublicProfileAsync(string username, CancellationToken ct = default);
 
+        Task<UserActivityResponse?> GetActivityAsync(int userId, CancellationToken ct = default);
+
         Task<MyPagedList<UserSearchResponse>> SearchUsersAsync(UserSearchRequest request, CancellationToken ct = default);
     }
 }

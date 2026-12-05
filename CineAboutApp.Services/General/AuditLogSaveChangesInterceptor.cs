@@ -86,15 +86,24 @@ namespace CineAboutApp.Services.General
                 if (string.IsNullOrWhiteSpace(action))
                     continue;
 
+                var passwordOwner = GetUserWithChangedPassword(entry);
+                var performedByUserId = GetUserId();
+                var performedByUsername = GetUsername();
+                if (performedByUserId == null && passwordOwner != null)
+                {
+                    performedByUserId = passwordOwner.Id;
+                    performedByUsername = passwordOwner.Username;
+                }
+
                 var log = new AuditLog
                 {
                     EntityType = entry.Entity.GetType().Name,
                     EntityId = GetPrimaryKey(entry),
                     Action = action,
                     OldValuesJson = action == "Create" ? null : SerializeValues(entry, useOriginalValues: true),
-                    NewValuesJson = action == "Delete" ? null : SerializeValues(entry, useOriginalValues: false),
-                    PerformedByUserId = GetUserId(),
-                    PerformedByUsername = GetUsername(),
+                    NewValuesJson = action == "Delete" ? null : SerializeValues(entry, useOriginalValues: false, passwordChanged: passwordOwner != null),
+                    PerformedByUserId = performedByUserId,
+                    PerformedByUsername = performedByUsername,
                     IpAddress = GetIpAddress(),
                     UserAgent = GetUserAgent(),
                     PerformedAt = DateTime.UtcNow
@@ -129,7 +138,16 @@ namespace CineAboutApp.Services.General
             return string.Join(",", keyProps.Select(p => p.CurrentValue?.ToString() ?? string.Empty));
         }
 
-        private static string? SerializeValues(EntityEntry entry, bool useOriginalValues)
+        private static MyAppUser? GetUserWithChangedPassword(EntityEntry entry)
+        {
+            return entry.State == EntityState.Modified
+                && entry.Entity is MyAppUser user
+                && entry.Property(nameof(MyAppUser.PasswordHash)).IsModified
+                    ? user
+                    : null;
+        }
+
+        private static string? SerializeValues(EntityEntry entry, bool useOriginalValues, bool passwordChanged = false)
         {
             var values = new Dictionary<string, object?>();
 
@@ -141,8 +159,14 @@ namespace CineAboutApp.Services.General
                 if (entry.State == EntityState.Modified && !prop.IsModified && !IsSoftDeleteTransition(entry, prop))
                     continue;
 
+                if (AuditSensitiveData.IsPasswordField(prop.Metadata.Name))
+                    continue;
+
                 values[prop.Metadata.Name] = useOriginalValues ? prop.OriginalValue : prop.CurrentValue;
             }
+
+            if (passwordChanged)
+                values[AuditSensitiveData.PasswordChangedKey] = true;
 
             return values.Count == 0 ? null : JsonSerializer.Serialize(values);
         }

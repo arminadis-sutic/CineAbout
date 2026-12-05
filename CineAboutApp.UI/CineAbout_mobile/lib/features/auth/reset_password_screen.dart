@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/auth_state.dart';
+import '../../core/form_errors.dart';
 import '../../core/validators.dart';
 import '../../core/widgets.dart';
 import 'login_screen.dart';
@@ -21,6 +22,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   late final _code = TextEditingController(text: widget.initialToken);
   final _password = TextEditingController();
   final _confirm = TextEditingController();
+  final _errors = FormErrors(['resetToken', 'password']);
   bool _busy = false;
 
   @override
@@ -32,11 +34,14 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   }
 
   Future<void> _submit() async {
+    _errors.clear();
     if (!validateForm(context, _form)) return;
     final auth = context.read<AuthState>();
     setState(() => _busy = true);
-    final ok = await runAction(
+    final ok = await submitForm(
       context,
+      _form,
+      _errors,
       () => auth.confirmPasswordReset(_code.text, _password.text),
       success: 'Password changed. You can sign in with the new password.',
     );
@@ -58,6 +63,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
         const SizedBox(height: 16),
         Form(
           key: _form,
+          autovalidateMode: _errors.autovalidateMode,
           child: Column(children: [
             TextFormField(
               controller: _code,
@@ -66,16 +72,18 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
               minLines: 1,
               maxLines: 3,
               decoration: const InputDecoration(labelText: 'Reset token'),
-              validator: (v) => RegExp(r'^\d{1,9}\.[0-9a-fA-F]{64}$').hasMatch(v?.trim() ?? '')
-                  ? null
-                  : 'Paste the whole token from the e-mail (a number, a dot and 64 characters).',
+              validator: _errors.check(
+                  'resetToken',
+                  (v) => RegExp(r'^\d{1,9}\.[0-9a-fA-F]{64}$').hasMatch(v?.trim() ?? '')
+                      ? null
+                      : 'Paste the whole token from the e-mail (a number, a dot and 64 characters).'),
             ),
             const SizedBox(height: 12),
             TextFormField(
               controller: _password,
               obscureText: true,
               decoration: const InputDecoration(labelText: 'New password'),
-              validator: (v) => Validators.password(v, field: 'The new password'),
+              validator: _errors.check('password', (v) => Validators.password(v, field: 'The new password')),
             ),
             const SizedBox(height: 12),
             TextFormField(
